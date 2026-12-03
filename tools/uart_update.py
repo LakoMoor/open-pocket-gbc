@@ -13,16 +13,9 @@ import sys
 import time
 
 import serial
-import serial.tools.list_ports
+from remote import find_port
 
 BLOCK = 4096
-
-
-def find_port():
-    ports = [p for p in serial.tools.list_ports.comports() if p.vid == 0x0403 and p.pid == 0x6010]
-    # the second interface of the debugger is the UART
-    ports.sort(key=lambda p: p.location or p.device)
-    return ports[-1].device if ports else None
 
 
 def wait_reply(s, timeout):
@@ -44,8 +37,6 @@ def main():
     if not a.fpga and (len(data) < 8 or struct.unpack('<I', data[:4])[0] + 4 != len(data)):
         sys.exit('not a firmware file (fw.bin: u32 length, then the code); use --fpga for a bitstream')
     port = a.port or find_port()
-    if not port:
-        sys.exit('no board found (VID 0403, PID 6010)')
 
     s = serial.Serial(port, 115200, timeout=0.05, write_timeout=2)
     s.reset_input_buffer()

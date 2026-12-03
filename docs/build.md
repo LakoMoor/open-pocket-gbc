@@ -2,7 +2,7 @@
 
 ## Toolchain
 
-Only open-source tools are used. The versions below were tested on Windows 11. Linux works the same way; adjust the paths.
+Only open-source tools are used. Use the same OSS CAD Suite and xPack releases as CI when working on macOS, Windows, or Linux.
 
 | Tool | Version | Used for |
 |---|---|---|
@@ -11,7 +11,31 @@ Only open-source tools are used. The versions below were tested on Windows 11. L
 | Python 3 + `pyserial` | 3.13 / 3.5 | game image tool, OSD ROM generator, USB remote |
 | ffmpeg | any recent | only for `grab.sh` / `tools/record.py` (capture card) |
 
-`build.sh` expects the OSS CAD Suite at `/e/tools/oss-cad-suite`. Override it with `TOOLS=/path/to/oss-cad-suite ./build.sh`.
+The scripts look for OSS CAD Suite in `build/toolchain/oss-cad-suite`, `~/oss-cad-suite`, `/opt/oss-cad-suite`, the existing Windows tool directory, or `PATH`. Override it with `TOOLS=/path/to/oss-cad-suite`. Use `RVGCC=/path/to/xpack-riscv-none-elf-gcc` for a custom compiler directory.
+
+### macOS (Apple Silicon and Intel)
+
+1. Download the matching macOS archive for OSS CAD Suite and xPack RISC-V GCC. Choose **arm64** on Apple Silicon and **x64** on Intel. Extract both archives into `build/toolchain/` in this checkout, keeping their directory names.
+2. Build the menu and Full 480p bitstream, then detect the board and load the bitstream temporarily.
+
+   ```sh
+   bash fw/build.sh
+   bash build.sh gbc_top
+   bash flash.sh detect
+   bash flash.sh sram
+   ```
+
+3. Use `bash flash.sh all` for a persistent install of the matching bitstream and menu firmware. This writes the bitstream and firmware partitions and verifies both. For USB control, create a Python environment, then launch the interactive remote.
+
+   ```sh
+   python3 -m venv build/serial-venv
+   build/serial-venv/bin/python -m pip install pyserial
+   build/serial-venv/bin/python tools/remote.py
+   ```
+
+The Tang Nano exposes two FTDI interfaces. The remote selects the second `/dev/cu.usbserial-…` port, the one whose name ends in `1` on the tested board. Use `--port` to choose another. JTAG and serial use separate interfaces.
+
+In Open Pocket Studio, open **Install → This checkout → Select checkout**, then **Build FPGA bitstream**. **IDE → Build** builds the menu firmware. **Try the bitstream until power off** loads SRAM, and **Update everything** installs both artifacts. The app searches `/opt/homebrew/bin` and `/usr/local/bin` for tools when started from Finder. For an HDMI capture card, install FFmpeg and allow camera access for the app running FFmpeg when macOS prompts. Use `--device INDEX` with `tools/record.py` or the third argument of `grab.sh` to select an AVFoundation video input.
 
 ### Windows: USB driver for openFPGALoader
 
@@ -77,7 +101,7 @@ Pass Verilog defines through `DEFS`, e.g. `DEFS="-D MENU_AT_BOOT -D VIDEO_720P" 
 ## Menu firmware
 
 ```sh
-fw/build.sh                 # -> fw/build/fw.bin (u32 length + code), about 48 KB
+bash fw/build.sh            # -> fw/build/fw.bin (u32 length + code)
 ```
 
 Needs the xPack RISC-V GCC (`riscv-none-elf-gcc`; the path is set in `fw/build.sh`). The code is RV32E, `-Os`, linked at 0x780000. `fw/fatfs/` is FatFs R0.16 with long names and exFAT. The boot ROM source is `fw/boot/boot.S`; `fw/boot/make.sh` regenerates `rtl/sys/bootrom.vh` from it.
@@ -89,12 +113,15 @@ Needs the xPack RISC-V GCC (`riscv-none-elf-gcc`; the path is set in `fw/build.s
 ## Flashing
 
 ```sh
+bash flash.sh detect         # identify the FPGA over JTAG
 ./flash.sh sram             # load into FPGA SRAM: lost on power-off, fastest for testing
 ./flash.sh flash            # write the bitstream to the SPI flash (offset 0) and verify
 ./flash.sh fw               # write the menu firmware at 0x100000
 ./flash.sh all              # bitstream + firmware
 ./flash.sh games [img]      # write a game image (default build/games.bin) at 0x200000
 ```
+
+`OUT_DIR` selects a build directory for both build and flash. Set `BITSTREAM` or `FIRMWARE` to use a specific file.
 
 ## Game image
 
@@ -105,6 +132,22 @@ python tools/make_games.py build/games.bin games/ucity.gbc=uCity games/libbet.gb
 
 - **Capacity:** up to 15 ROMs. The name is optional; without one, the title from the ROM header is used (max 24 characters).
 - **ROM size:** up to about 6 MB per ROM. The SDRAM holds ROM at 0, cart RAM at 6 MB and the framebuffer at 7 MB.
+
+Apply an IPS or BPS patch on your PC, then use the patched ROM on SD or in the flash catalog:
+
+```sh
+python3 tools/rom_patch.py original.gb translation.bps translated.gb
+python3 tools/make_games.py build/games.bin translated.gb
+```
+
+Build the diagnostic ROM with RGBDS to listen to pulse 1, pulse 2, wave and noise in sequence. Use the same ROM on the Tang Nano and a reference Game Boy for audio capture.
+
+```sh
+mkdir -p build/diagnostics
+rgbasm -o build/diagnostics/apu_test.o tools/apu_test.asm
+rgblink -o build/diagnostics/apu_test.gb build/diagnostics/apu_test.o
+rgbfix -p 0 -v -t "POCKET APU TEST" build/diagnostics/apu_test.gb
+```
 
 At power-up the last played game starts (or the menu, see System → Start-up). Games are picked in *Menu → Library → Internal Flash*; SD card games in *Library → SD Card*.
 

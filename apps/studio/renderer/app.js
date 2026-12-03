@@ -54,12 +54,21 @@ function renderInstall() {
       l.append(item('FPGA bitstream', r.fpga ? kb(r.fpga.size) : 'not in the release', null, false, true));
     }
   } else if (src === 'build') {
+    l.append(item('Select checkout…', st.checkout || 'required to build', async () => {
+      const result = await S.chooseCheckout();
+      if (result.error) {
+        const m = $('#msg'); m.className = 'msg err'; m.textContent = result.error;
+      }
+      await status();
+      if (result.root) location.reload();
+    }, false, fpgaBuilding));
+    l.append(item('Build FPGA bitstream', fpgaBuilding ? 'Building…' : 'Full · 480p', buildFpga, false, !st.checkout || fpgaBuilding));
     const b = st.build, v = k => b[k] ? `${kb(b[k].size)} · ${ago(b[k].mtime)}` : 'not built';
-    l.append(item('Update everything', 'bitstream + firmware', () => start(() => S.installBuild('all')), true, !b.bitstream || !b.firmware));
+    l.append(item('Update everything', 'bitstream + firmware', () => start(() => S.installBuild('all')), true, fpgaBuilding || !b.bitstream || !b.firmware));
     l.append(item('Firmware', v('firmware'), () => start(() => S.installBuild('firmware')), false, !b.firmware));
-    l.append(item('FPGA bitstream', v('bitstream'), () => start(() => S.installBuild('bitstream')), false, !b.bitstream));
+    l.append(item('FPGA bitstream', v('bitstream'), () => start(() => S.installBuild('bitstream')), false, fpgaBuilding || !b.bitstream));
     l.append(item('Game image', v('games'), () => start(() => S.installBuild('games')), false, !b.games));
-    l.append(item('Try the bitstream until power off', 'SRAM', () => start(() => S.installBuild('sram')), false, !b.bitstream));
+    l.append(item('Try the bitstream until power off', 'SRAM', () => start(() => S.installBuild('sram')), false, fpgaBuilding || !b.bitstream));
   } else {
     for (const [k, label] of [['bitstream', 'FPGA bitstream (.fs or .bin)'], ['firmware', 'Firmware (fw.bin)'], ['games', 'Game image (.bin)']]) {
       l.append(item(label, picked[k] ? picked[k].split(/[\\/]/).pop() : 'choose…', async () => {
@@ -69,6 +78,22 @@ function renderInstall() {
     }
     const items = ['bitstream', 'firmware', 'games'].filter(k => picked[k]).map(k => ({ kind: k, file: picked[k] }));
     l.append(item('Install the chosen files', items.length ? items.length + ' file(s)' : '', () => start(() => S.install(items)), true, !items.length));
+  }
+}
+let fpgaBuilding = false;
+async function buildFpga() {
+  fpgaBuilding = true;
+  renderInstall();
+  const m = $('#msg');
+  m.className = 'msg info';
+  m.textContent = 'Building the FPGA bitstream. See the IDE build log for output.';
+  try {
+    const code = await S.fpgaBuild();
+    m.className = 'msg ' + (code === 0 ? 'ok' : 'err');
+    m.textContent = code === 0 ? 'FPGA bitstream built.' : 'Build failed. See the IDE build log.';
+  } finally {
+    fpgaBuilding = false;
+    await status();
   }
 }
 seg($('#src'), s => { src = s; renderInstall(); });

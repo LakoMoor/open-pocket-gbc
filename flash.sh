@@ -6,16 +6,33 @@
 #   ./flash.sh games [img]   write the game image (default build/games.bin) at 0x200000
 set -euo pipefail
 cd "$(dirname "$0")"
-TOOLS=${TOOLS:-/e/tools/oss-cad-suite}
-export PATH="$TOOLS/bin:$TOOLS/lib:$PATH"
-FS=build/gbc_top/gbc_top.fs
+source tools/toolchain.sh
+require_tool openFPGALoader
+
+FS=${BITSTREAM:-${OUT_DIR:-build/gbc_top}/gbc_top.fs}
+FW=${FIRMWARE:-fw/build/fw.bin}
+
+require_file() {
+  if [ ! -s "$1" ]; then printf 'Missing or empty file: %s\n' "$1" >&2; exit 1; fi
+}
+
+loader() { openFPGALoader -b tangnano20k "$@"; }
 
 case "${1:-sram}" in
-  sram)  openFPGALoader -b tangnano20k "$FS" ;;
-  flash) openFPGALoader -b tangnano20k -f --verify "$FS" ;;
-  fw)    openFPGALoader -b tangnano20k -f --verify -o 0x100000 --file-type bin fw/build/fw.bin ;;
-  all)   openFPGALoader -b tangnano20k -f --verify "$FS" &&
-         openFPGALoader -b tangnano20k -f --verify -o 0x100000 --file-type bin fw/build/fw.bin ;;
-  games) openFPGALoader -b tangnano20k -f --verify -o 0x200000 --file-type bin "${2:-build/games.bin}" ;;
-  *) echo "usage: $0 sram|flash|fw|all|games [img]"; exit 1 ;;
+  detect) loader --detect ;;
+  sram)   require_file "$FS"; loader "$FS" ;;
+  flash)  require_file "$FS"; loader -f --verify "$FS" ;;
+  fw)     require_file "$FW"; loader -f --verify -o 0x100000 --file-type bin "$FW" ;;
+  all)
+    require_file "$FS"
+    require_file "$FW"
+    loader -f --verify "$FS"
+    loader -f --verify -o 0x100000 --file-type bin "$FW"
+    ;;
+  games)
+    games=${2:-build/games.bin}
+    require_file "$games"
+    loader -f --verify -o 0x200000 --file-type bin "$games"
+    ;;
+  *) echo "usage: $0 detect|sram|flash|fw|all|games [img]"; exit 1 ;;
 esac

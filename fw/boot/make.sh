@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 # Assembles the boot ROM and writes rtl/sys/bootrom.vh (rebuild the bitstream afterwards).
 set -euo pipefail
-cd "$(dirname "$0")"
-export PATH=/e/tools/rvgcc/xpack-riscv-none-elf-gcc-15.2.0-1/bin:$PATH
+cd "$(dirname "$0")/../.."
+source tools/toolchain.sh
+require_tool riscv-none-elf-gcc
+require_tool riscv-none-elf-objcopy
+cd fw/boot
+PY=${PY:-python3}
+command -v "$PY" >/dev/null || PY=python
 riscv-none-elf-gcc -march=rv32e -mabi=ilp32e -nostdlib -Wl,-Ttext=0x01000000 -o boot.elf boot.S
 riscv-none-elf-objcopy -O binary boot.elf boot.bin
-python - <<'PY'
+"$PY" - <<'PY'
 import struct
 b = open('boot.bin', 'rb').read(); b += b'\0' * (-len(b) % 4)
 w = struct.unpack('<%dI' % (len(b) // 4), b)

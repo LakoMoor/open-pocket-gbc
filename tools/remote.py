@@ -14,6 +14,7 @@ Sequence tokens:
   <number>                                        wait that many seconds (e.g. 2 or 0.5)
 """
 import argparse
+import os
 import sys
 import time
 
@@ -24,14 +25,18 @@ BUTTONS = set('UDLRABSTMX')
 
 
 def find_port():
-    # The BL616 on the Tang Nano 20K enumerates as two interfaces: JTAG (WinUSB) and a CDC/FTDI UART.
-    for p in serial.tools.list_ports.comports():
-        if p.vid == 0x0403 and p.pid == 0x6010:
-            return p.device
-    ports = [p.device for p in serial.tools.list_ports.comports()]
+    ports = serial.tools.list_ports.comports()
+    candidates = [p for p in ports if p.vid == 0x0403 and p.pid == 0x6010]
+    if sys.platform == 'darwin':
+        # The FT2232 exposes both JTAG (A) and the board UART (B). Prefer
+        # macOS callout nodes to their matching /dev/tty.* dial-in nodes.
+        callout = [p for p in candidates if p.device.startswith('/dev/cu.')]
+        candidates = callout or candidates
+    if candidates:
+        return max(candidates, key=lambda p: (p.location or '', p.device)).device
     if len(ports) == 1:
-        return ports[0]
-    sys.exit('board UART not found, use --port (available: %s)' % ', '.join(ports))
+        return ports[0].device
+    sys.exit('board UART not found, use --port (available: %s)' % ', '.join(p.device for p in ports))
 
 
 class Pad:
@@ -78,22 +83,50 @@ class Pad:
         self.s.write(b'0')
 
 
+def console_keys():
+    if os.name == 'nt':
+        import msvcrt
+        arrows = {b'H': b'A', b'P': b'B', b'K': b'D', b'M': b'C'}
+        while True:
+            key = msvcrt.getch()
+            yield b'\x1b[' + arrows.get(msvcrt.getch(), b'?') if key in (b'\xe0', b'\x00') else key
+    else:
+        import select
+        import termios
+        import tty
+        fd = sys.stdin.fileno()
+        if not sys.stdin.isatty():
+            raise SystemExit('interactive mode needs a terminal; pass a button sequence instead')
+        saved = termios.tcgetattr(fd)
+        try:
+            tty.setcbreak(fd)
+            while key := os.read(fd, 1):
+                if key == b'\x1b':
+                    for _ in range(2):
+                        if not select.select([fd], [], [], 0.06)[0]:
+                            break
+                        key += os.read(fd, 1)
+                yield key
+        finally:
+            termios.tcsetattr(fd, termios.TCSADRAIN, saved)
+
+
 def interactive(pad):
-    import msvcrt   # Windows console
-    keymap = {b'z': 'B', b'x': 'A', b'\r': 'T', b'\x08': 'S', b'm': 'M', b'r': 'X'}
-    arrows = {b'H': 'U', b'P': 'D', b'K': 'L', b'M': 'R'}
+    keymap = {
+        b'z': 'B', b'x': 'A', b'\r': 'T', b'\n': 'T', b'\x08': 'S', b'\x7f': 'S', b'm': 'M', b'r': 'X',
+        b'\x1b[A': 'U', b'\x1b[B': 'D', b'\x1b[C': 'R', b'\x1b[D': 'L',
+    }
     print('arrows = d-pad, z = B, x = A, Enter = Start, Backspace = Select, m = menu, r = reset, q = quit')
-    while True:
-        c = msvcrt.getch()
-        if c == b'q':
-            break
-        if c in (b'\xe0', b'\x00'):
-            k = arrows.get(msvcrt.getch())
-        else:
-            k = keymap.get(c.lower())
-        if k:
-            pad.tap(k, 0.12)
-    pad.s.write(b'0')
+    keys = console_keys()
+    try:
+        for key in keys:
+            if key.lower() == b'q':
+                break
+            key = keymap.get(key if len(key) > 1 else key.lower())
+            if key:
+                pad.tap(key, 0.12)
+    finally:
+        keys.close()
 
 
 def main():
@@ -104,10 +137,16 @@ def main():
     ap.add_argument('--gap', type=float, default=0.35, help='pause after a tap / for "."')
     a = ap.parse_args()
     pad = Pad(a.port or find_port(), a.hold, a.gap)
-    if a.seq:
-        pad.run(a.seq)
-    else:
-        interactive(pad)
+    try:
+        if a.seq:
+            pad.run(a.seq)
+        else:
+            interactive(pad)
+    finally:
+        try:
+            pad.s.write(b'0')
+        finally:
+            pad.s.close()
 
 
 if __name__ == '__main__':

@@ -10,25 +10,38 @@ The GIF is cropped to the 480p picture area and scaled to --width.
 import argparse
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 
-sys.path.insert(0, os.path.dirname(__file__))
-from remote import Pad, find_port  # noqa: E402
-
-FFMPEG = os.environ.get('FFMPEG', r'E:\tools\ffmpeg\ffmpeg-N-127617-g94cba3150c-win64-gpl\bin\ffmpeg.exe')
+WIN_FFMPEG = r'E:\tools\ffmpeg\ffmpeg-N-127617-g94cba3150c-win64-gpl\bin\ffmpeg.exe'
+FFMPEG = os.environ.get('FFMPEG') or shutil.which('ffmpeg') or WIN_FFMPEG
 
 
-def capture_device():
-    out = subprocess.run([FFMPEG, '-hide_banner', '-list_devices', 'true', '-f', 'dshow', '-i', 'dummy'],
-                         capture_output=True, text=True, encoding='utf-8', errors='replace').stderr
-    m = re.search(r'"(USB[23]\.0 U?HD)"', out)
-    if not m:
-        sys.exit('capture card not found')
-    return m.group(1)
+def capture_args(device):
+    if sys.platform == 'darwin':
+        if device is None:
+            result = subprocess.run([FFMPEG, '-hide_banner', '-f', 'avfoundation', '-list_devices', 'true', '-i', ''],
+                                    capture_output=True, text=True)
+            video = result.stderr.split('AVFoundation audio devices')[0]
+            match = re.search(r'\[(\d+)\].*\b(?:USB[23][.]0 U?HD|USB Video|HDMI Capture)\b', video, re.IGNORECASE)
+            if not match:
+                sys.exit(video + '\nCapture card not found. Use --device INDEX with the video device list above.')
+            device = match[1]
+        return ['-f', 'avfoundation', '-framerate', '30', '-video_size', '1280x720', '-i', device + ':none']
+    if sys.platform.startswith('linux'):
+        return ['-f', 'v4l2', '-video_size', '1280x720', '-i', device or '/dev/video0']
+    if device is None:
+        result = subprocess.run([FFMPEG, '-hide_banner', '-list_devices', 'true', '-f', 'dshow', '-i', 'dummy'],
+                                capture_output=True, text=True)
+        match = re.search(r'"(USB[23][.]0 U?HD)"', result.stderr)
+        if not match:
+            sys.exit('Capture card not found. Use --device NAME.')
+        device = match[1]
+    return ['-f', 'dshow', '-video_size', '1280x720', '-i', 'video=' + device]
 
 
 def main():
@@ -41,30 +54,38 @@ def main():
     ap.add_argument('--fps', type=int, default=20)
     ap.add_argument('--full', action='store_true', help='keep the whole 16:9 frame (default: crop to 4:3)')
     ap.add_argument('--port')
+    ap.add_argument('--device', help='capture input index (macOS), path (Linux) or name (Windows)')
+    ap.add_argument('--frame', type=float, metavar='DELAY', help='save one frame after DELAY seconds')
     a = ap.parse_args()
 
-    raw = os.path.join(tempfile.gettempdir(), 'opgbc_rec.mkv')
-    rec = subprocess.Popen([FFMPEG, '-hide_banner', '-loglevel', 'error', '-y', '-f', 'dshow',
-                            '-video_size', '1280x720', '-framerate', '30', '-rtbufsize', '200M',
-                            '-i', 'video=' + capture_device(), '-t', str(a.secs + 1.5),
-                            '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '12', raw])
-    if a.seq:
-        pad = Pad(a.port or find_port(), 0.12, 0.35)
-        time.sleep(1.5 + a.start)          # device start-up + lead-in
-        t = threading.Thread(target=pad.run, args=(a.seq,))
-        t.start()
-        t.join()
-    rec.wait()
+    capture = [FFMPEG, '-hide_banner', '-loglevel', 'error', '-y'] + capture_args(a.device)
+    if a.frame is not None:
+        subprocess.run(capture + ['-ss', str(a.frame), '-frames:v', '1', a.out], check=True)
+        return
+    with tempfile.TemporaryDirectory(prefix='open-pocket-record-') as tmp:
+        raw = os.path.join(tmp, 'capture.mkv')
+        rec = subprocess.Popen(capture + ['-t', str(a.secs + 1.5), '-c:v', 'libx264', '-preset', 'ultrafast',
+                                          '-crf', '12', raw])
+        try:
+            if a.seq:
+                from remote import Pad, find_port
+                pad = Pad(a.port or find_port(), 0.12, 0.35)
+                time.sleep(1.5 + a.start)
+                threading.Thread(target=pad.run, args=(a.seq,)).start()
+            if rec.wait():
+                sys.exit('capture failed')
+        finally:
+            if rec.poll() is None:
+                rec.terminate()
+                rec.wait()
 
-    crop = '' if a.full else 'crop=960:720:160:0,'
-    vf = '%sfps=%d,scale=%d:-1:flags=lanczos' % (crop, a.fps, a.width)
-    trim = ['-ss', '1.0']
-    if a.out.endswith('.gif'):
-        vf += ',split[s0][s1];[s0]palettegen=max_colors=128:stats_mode=diff[p];[s1][p]paletteuse=dither=bayer:bayer_scale=4'
-        subprocess.run([FFMPEG, '-hide_banner', '-loglevel', 'error', '-y'] + trim + ['-i', raw, '-vf', vf, '-loop', '0', a.out], check=True)
-    else:
-        subprocess.run([FFMPEG, '-hide_banner', '-loglevel', 'error', '-y'] + trim + ['-i', raw, '-vf', vf,
-                        '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-crf', '23', '-movflags', '+faststart', a.out], check=True)
+        vf = '%sfps=%d,scale=%d:-1:flags=lanczos' % ('' if a.full else 'crop=960:720:160:0,', a.fps, a.width)
+        output = [FFMPEG, '-hide_banner', '-loglevel', 'error', '-y', '-ss', '1.0', '-i', raw]
+        if a.out.endswith('.gif'):
+            vf += ',split[s0][s1];[s0]palettegen=max_colors=256[p];[s1][p]paletteuse'
+            subprocess.run(output + ['-vf', vf, '-loop', '0', a.out], check=True)
+        else:
+            subprocess.run(output + ['-vf', vf, '-pix_fmt', 'yuv420p', '-movflags', '+faststart', a.out], check=True)
     print('%s: %d KB' % (a.out, os.path.getsize(a.out) // 1024))
 
 

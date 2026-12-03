@@ -3,6 +3,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('studio', {
   status: () => ipcRenderer.invoke('status'),
+  chooseCheckout: () => ipcRenderer.invoke('choose-checkout'),
+  fpgaBuild: () => ipcRenderer.invoke('fpga-build'),
   installBuild: which => ipcRenderer.invoke('install-build', which),
   install: items => ipcRenderer.invoke('install', items),
   installRelease: variant => ipcRenderer.invoke('install-release', variant),

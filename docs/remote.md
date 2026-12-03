@@ -115,6 +115,8 @@ python tools/remote.py "T 1 +R 0.6 -R +A +U 0.3 -U -A"   # Libbet: start, roll r
 
 ## tools/record.py: GIFs from the capture card
 
+On macOS, FFmpeg uses AVFoundation. Pass `--device INDEX` if the capture card is not found automatically. The terminal remote and firmware log use the second FTDI interface. See [macOS setup](build.md#macos-apple-silicon-and-intel).
+
 ```sh
 python tools/record.py docs/img/menu.gif "M . D D D . R . R . U U U A" --secs 12 --width 400 --fps 15
 python tools/record.py docs/img/debug_play.gif "T 1.5 +R 0.6 -R" --secs 9 --full --width 560

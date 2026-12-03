@@ -9,30 +9,50 @@ const { spawn, execFile } = require('child_process');
 const { SerialPort } = require('serialport');
 
 const REPO = 'LakoMoor/open-pocket-gbc';
-const ROOT = path.resolve(__dirname, '..', '..');          // the repository, when run from a checkout
-const TOOLS = process.env.TOOLS || (process.platform === 'win32' ? 'E:/tools/oss-cad-suite' : '/opt/oss-cad-suite');
+const USER_DATA = app.getPath('userData');
+const CACHE = path.join(USER_DATA, 'release');
+const ROOT_FILE = path.join(USER_DATA, 'checkout.txt');
 const EXE = process.platform === 'win32' ? '.exe' : '';
-// bash runs the build scripts: Git Bash on Windows, the system one elsewhere
 const BASH = process.platform !== 'win32' ? 'bash'
   : ['C:/Program Files/Git/bin/bash.exe', 'C:/Program Files (x86)/Git/bin/bash.exe'].find(fs.existsSync) || 'bash.exe';
-const BUILD = {
-  bitstream: path.join(ROOT, 'build', 'gbc_top', 'gbc_top.fs'),
-  firmware: path.join(ROOT, 'fw', 'build', 'fw.bin'),
-  games: path.join(ROOT, 'build', 'games.bin'),
-};
-const CACHE = path.join(app.getPath('userData'), 'release');
+
+function isCheckout(dir) {
+  return !!dir && ['build.sh', 'fw/build.sh', 'rtl/files.f'].every(file => fs.existsSync(path.join(dir, file)));
+}
+
+let savedRoot = '';
+try { savedRoot = fs.readFileSync(ROOT_FILE, 'utf8').trim(); } catch {}
+let ROOT = [process.env.OPGBC_ROOT, savedRoot, path.resolve(__dirname, '..', '..')].find(isCheckout) ||
+           path.join(USER_DATA, 'no-checkout');
+
+function buildFiles() {
+  return {
+    bitstream: path.join(ROOT, 'build', 'gbc_top', 'gbc_top.fs'),
+    firmware: path.join(ROOT, 'fw', 'build', 'fw.bin'),
+    games: path.join(ROOT, 'build', 'games.bin'),
+  };
+}
+
+function toolchainPath() {
+  const local = [
+    path.join(ROOT, 'build', 'toolchain', 'oss-cad-suite'),
+    path.join(os.homedir(), 'oss-cad-suite'), '/opt/oss-cad-suite', 'E:/tools/oss-cad-suite',
+  ];
+  return process.env.TOOLS || local.find(dir => fs.existsSync(path.join(dir, 'bin')));
+}
+
+function toolEnv() {
+  const tools = toolchainPath();
+  const paths = tools ? [path.join(tools, 'bin'), path.join(tools, 'lib')] : [];
+  if (process.platform === 'darwin') paths.push('/opt/homebrew/bin', '/usr/local/bin');
+  return { ...process.env, PATH: [...paths, process.env.PATH].filter(Boolean).join(path.delimiter) };
+}
 
 let win;
 const send = (ch, data) => { if (win && !win.isDestroyed()) win.webContents.send(ch, data); };
 const log = text => send('log', text);
 
 // ---------------------------------------------------------------- openFPGALoader
-function loaderPath() {
-  const exe = 'openFPGALoader' + EXE;
-  const local = path.join(TOOLS, 'bin', exe);
-  return fs.existsSync(local) ? local : exe;            // otherwise from PATH
-}
-
 // .fs (text, one char per bit) -> the bytes the SPI flash holds
 function fsToBin(fsPath) {
   const bits = fs.readFileSync(fsPath, 'ascii').split(/\r?\n/).filter(l => l && !l.startsWith('//')).join('');
@@ -48,8 +68,7 @@ function runLoader(args, label, step, steps) {
     let p;
     try {
       // OSS CAD Suite keeps the DLLs openFPGALoader needs in lib/
-      const env = { ...process.env, PATH: [path.join(TOOLS, 'bin'), path.join(TOOLS, 'lib'), process.env.PATH].join(path.delimiter) };
-      p = spawn(loaderPath(), args, { windowsHide: true, env });
+      p = spawn('openFPGALoader' + EXE, args, { windowsHide: true, env: toolEnv() });
     } catch (e) { return reject(new Error('openFPGALoader not found')); }
     let line = '';
     const feed = chunk => {
@@ -292,8 +311,16 @@ async function writeSd(drive, src) {
 let port = null, rx = '', dumpWait = null;
 async function findPort() {
   const list = await SerialPort.list();
-  const p = list.find(p => (p.vendorId || '').toLowerCase() === '0403' && (p.productId || '').toLowerCase() === '6010');
-  return p ? p.path : null;
+  const matches = list.filter(p => (p.vendorId || '').toLowerCase() === '0403' && (p.productId || '').toLowerCase() === '6010');
+  const callout = matches.filter(p => p.path.startsWith('/dev/cu.'));
+  const candidates = callout.length ? callout : matches;
+  candidates.sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true }));
+  const device = candidates.at(-1)?.path;
+  if (process.platform === 'darwin' && device?.startsWith('/dev/tty.')) {
+    const calloutDevice = device.replace('/dev/tty.', '/dev/cu.');
+    if (fs.existsSync(calloutDevice)) return calloutDevice;
+  }
+  return device || null;
 }
 async function connect() {
   if (port && port.isOpen) return true;
@@ -438,13 +465,26 @@ async function menuShot() {
 // ---------------------------------------------------------------- IPC
 function fileInfo() {
   const out = {};
-  for (const [k, p] of Object.entries(BUILD)) if (fs.existsSync(p)) { const s = fs.statSync(p); out[k] = { path: p, size: s.size, mtime: s.mtimeMs }; }
+  for (const [k, p] of Object.entries(buildFiles())) if (fs.existsSync(p)) { const s = fs.statSync(p); out[k] = { path: p, size: s.size, mtime: s.mtimeMs }; }
   return out;
 }
-ipcMain.handle('status', async () => ({ port: await findPort(), connected: !!(port && port.isOpen), build: fileInfo(), drives: await removableDrives() }));
+ipcMain.handle('status', async () => ({ port: await findPort(), connected: !!(port && port.isOpen),
+  checkout: isCheckout(ROOT) ? ROOT : '', build: fileInfo(), drives: await removableDrives() }));
+ipcMain.handle('choose-checkout', async () => {
+  if (buildProc || rtlProc || busy) return { error: 'Finish the current job before changing the checkout.' };
+  const pick = await dialog.showOpenDialog(win, { properties: ['openDirectory'], title: 'Choose the Open Pocket GBC checkout' });
+  if (pick.canceled) return {};
+  const root = pick.filePaths[0];
+  if (!isCheckout(root)) return { error: 'Choose the folder containing build.sh, fw and rtl.' };
+  fs.mkdirSync(USER_DATA, { recursive: true });
+  fs.writeFileSync(ROOT_FILE, root + '\n');
+  ROOT = root;
+  return { root };
+});
 ipcMain.handle('install', (_, items) => { install(items); return true; });
 ipcMain.handle('screen', async (_, on) => { if (on && !(await connect())) return false; if (port) screen(on); return true; });
 ipcMain.handle('install-build', (_, which) => {
+  const BUILD = buildFiles();
   const items = which === 'all' ? [{ kind: 'bitstream', file: BUILD.bitstream }, { kind: 'firmware', file: BUILD.firmware }]
     : which === 'sram' ? [{ kind: 'sram', file: BUILD.bitstream }] : [{ kind: which, file: BUILD[which] }];
   install(items);
@@ -470,7 +510,7 @@ ipcMain.handle('pick', async (_, kind) => {
 });
 ipcMain.handle('sd', async (_, drive, source) => {
   try {
-    let src = { firmware: BUILD.firmware, bitstream: BUILD.bitstream };
+    let src = buildFiles();
     if (source === 'release') src = (await fetchRelease()).files;
     const copied = await writeSd(drive, src);
     send('job', { state: 'idle' });
@@ -506,21 +546,21 @@ ipcMain.handle('open', (_, url) => shell.openExternal(url));
 
 // ---------------------------------------------------------------- IDE and simulator
 const SIMDIR = path.join(app.getPath('userData'), 'sim');
-const SRC_DIRS = [path.join(ROOT, 'fw', 'src'), path.join(ROOT, 'fw', 'home')];
-const SD_DIR_DEFAULT = path.join(ROOT, 'games');
+const sourceDirs = () => [path.join(ROOT, 'fw', 'src'), path.join(ROOT, 'fw', 'home')];
 let buildProc = null;
 
 function listSources() {
   const out = [];
-  for (const d of SRC_DIRS) if (fs.existsSync(d))
+  for (const d of sourceDirs()) if (fs.existsSync(d))
     for (const f of fs.readdirSync(d).sort())
       if (/\.(c|h|S|asm|py|ld|sh)$/.test(f)) out.push({ path: path.join(d, f), name: path.relative(path.join(ROOT, 'fw'), path.join(d, f)).split(path.sep).join('/') });
   return out;
 }
-function insideSources(p) { return SRC_DIRS.some(d => path.resolve(p).startsWith(d + path.sep)); }
+function insideSources(p) { return sourceDirs().some(d => path.resolve(p).startsWith(d + path.sep)); }
 
 // the flash image of the simulated board: firmware at 0x100000, games at 0x200000, the rest kept
 function simFlash(freshFw) {
+  const BUILD = buildFiles();
   fs.mkdirSync(SIMDIR, { recursive: true });
   const file = path.join(SIMDIR, 'flash.bin');
   let img;
@@ -534,13 +574,15 @@ function simFlash(freshFw) {
   return img;
 }
 function simSd(rebuild) {
+  const BUILD = buildFiles();
+  const gamesDir = path.join(ROOT, 'games');
   const file = path.join(SIMDIR, 'sd.img');
   if (!rebuild && fs.existsSync(file)) return new Uint8Array(fs.readFileSync(file));
   const { buildImage } = require('./sim/fat');
   const tmp = path.join(SIMDIR, 'sd_src');
   fs.rmSync(tmp, { recursive: true, force: true });
   fs.mkdirSync(tmp, { recursive: true });
-  if (fs.existsSync(SD_DIR_DEFAULT)) for (const f of fs.readdirSync(SD_DIR_DEFAULT)) fs.copyFileSync(path.join(SD_DIR_DEFAULT, f), path.join(tmp, f));
+  if (fs.existsSync(gamesDir)) for (const f of fs.readdirSync(gamesDir)) fs.copyFileSync(path.join(gamesDir, f), path.join(tmp, f));
   if (fs.existsSync(BUILD.firmware)) fs.copyFileSync(BUILD.firmware, path.join(tmp, 'opgbc_fw.bin'));     // lets you try System Update
   const img = buildImage(tmp, 32);
   fs.writeFileSync(file, img);
@@ -550,15 +592,21 @@ function simSd(rebuild) {
 ipcMain.handle('ide-files', () => listSources());
 ipcMain.handle('ide-read', (_, p) => insideSources(p) ? fs.readFileSync(p, 'utf8') : null);
 ipcMain.handle('ide-write', (_, p, text) => { if (!insideSources(p)) return false; fs.writeFileSync(p, text.replace(/\r\n/g, '\n')); return true; });
-ipcMain.handle('ide-build', () => new Promise(resolve => {
-  if (buildProc) return resolve(-1);
-  buildProc = spawn(BASH, [path.join(ROOT, 'fw', 'build.sh')], { cwd: path.join(ROOT, 'fw'), windowsHide: true });
-  const fwd = d => send('build-log', d.toString());
-  buildProc.stdout.on('data', fwd);
-  buildProc.stderr.on('data', fwd);
-  buildProc.on('error', e => { send('build-log', e.message + '\n'); buildProc = null; resolve(-1); });
-  buildProc.on('close', code => { buildProc = null; resolve(code); });
-}));
+function buildCheckout(script, args = []) {
+  return new Promise(resolve => {
+    if (buildProc) { send('build-log', 'A build is already running.\n'); return resolve(-1); }
+    if (!isCheckout(ROOT)) { send('build-log', 'Select a checkout in Install → This checkout.\n'); return resolve(-1); }
+    const p = spawn(BASH, [path.join(ROOT, script), ...args], { cwd: ROOT, windowsHide: true, env: toolEnv() });
+    buildProc = p;
+    const fwd = d => send('build-log', d.toString());
+    p.stdout.on('data', fwd);
+    p.stderr.on('data', fwd);
+    p.once('error', e => { send('build-log', e.message + '\n'); resolve(-1); });
+    p.once('close', code => { if (buildProc === p) buildProc = null; resolve(code ?? -1); });
+  });
+}
+ipcMain.handle('ide-build', () => buildCheckout('fw/build.sh'));
+ipcMain.handle('fpga-build', () => buildCheckout('build.sh', ['gbc_top']));
 ipcMain.handle('sim-load', (_, opts) => ({ flash: simFlash(opts && opts.freshFw), sd: simSd(opts && opts.rebuildSd) }));
 ipcMain.handle('sim-save', (_, flash, sd) => {
   fs.mkdirSync(SIMDIR, { recursive: true });
@@ -568,25 +616,19 @@ ipcMain.handle('sim-save', (_, flash, sd) => {
 });
 
 // ---- the Tang Nano 20K RTL simulator (sim/tang, Verilator): frames and the log over stdout
-const RTL_EXE = path.join(ROOT, 'build', 'tang_sim', 'tang_sim' + EXE);
+const rtlExecutable = () => path.join(ROOT, 'build', 'tang_sim', 'tang_sim' + EXE);
 let rtlProc = null;
-ipcMain.handle('rtl-available', () => fs.existsSync(RTL_EXE));
-ipcMain.handle('rtl-build', () => new Promise(resolve => {
-  const p = spawn(BASH, [path.join(ROOT, 'sim', 'tang', 'build.sh')], { cwd: ROOT, windowsHide: true });
-  const fwd = d => send('build-log', d.toString());
-  p.stdout.on('data', fwd); p.stderr.on('data', fwd);
-  p.on('error', e => { send('build-log', e.message + '\n'); resolve(-1); });
-  p.on('close', code => resolve(code));
-}));
+ipcMain.handle('rtl-available', () => fs.existsSync(rtlExecutable()));
+ipcMain.handle('rtl-build', () => buildCheckout('sim/tang/build.sh'));
 ipcMain.handle('rtl-start', (_, opts) => {
   if (rtlProc) { rtlProc.kill(); rtlProc = null; }
-  if (!fs.existsSync(RTL_EXE)) return { ok: false, msg: 'build the simulator first (Build RTL)' };
+  if (!fs.existsSync(rtlExecutable())) return { ok: false, msg: 'build the simulator first (Build RTL)' };
   const flash = simFlash(opts && opts.freshFw);
   fs.writeFileSync(path.join(SIMDIR, 'flash.bin'), flash);
   simSd(false);
   const args = ['--flash', path.join(SIMDIR, 'flash.bin'), '--sd', path.join(SIMDIR, 'sd.img')];
   if (opts && opts.noHdmi) args.push('--no-hdmi');
-  const p = spawn(RTL_EXE, args, { cwd: ROOT, windowsHide: true });
+  const p = spawn(rtlExecutable(), args, { cwd: ROOT, windowsHide: true });
   rtlProc = p;
   let buf = Buffer.alloc(0);
   p.stdout.on('data', d => {

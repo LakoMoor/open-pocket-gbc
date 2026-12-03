@@ -30,3 +30,7 @@ fw/boot/*.elf
 hardware/pcb/*-backups/
 hardware/pcb/*.kicad_prl
 hardware/pcb/fp-info-cache
+
+# Open Pocket Studio dependencies and packages
+/apps/studio/node_modules/
+/apps/studio/dist/
