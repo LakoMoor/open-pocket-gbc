@@ -8,6 +8,7 @@ module ce_gen (
     input      clk_sys,
     input      pause,
     input      fast,
+    input      slow,
     output reg ce,
     output reg ce_n,
     output reg ce_2x,
@@ -15,6 +16,8 @@ module ce_gen (
 );
 
 reg [2:0] clkdiv = 0;
+reg slow_phase = 0;
+always @(negedge clk_sys) slow_phase <= slow & ~slow_phase;
 initial begin ce = 0; ce_n = 0; ce_2x = 0; paused = 0; end
 
 always @(negedge clk_sys) begin
@@ -24,7 +27,7 @@ always @(negedge clk_sys) begin
     if (!paused) begin
         if (pause && (clkdiv | {2'b00, fast}) == 3'b111)
             paused <= 1;
-        else begin
+        else if (!slow_phase || fast) begin
             clkdiv <= fast ? ((clkdiv + 3'd2) & 3'b110) : clkdiv + 1'd1;
             if (clkdiv == 3'b000)      ce   <= 1;
             if (clkdiv == 3'b100)      ce_n <= 1;

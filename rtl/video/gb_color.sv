@@ -26,6 +26,9 @@ always @* begin
         // Amber
         5'b100_00: dmg_rgb = 24'hFFC060; 5'b100_01: dmg_rgb = 24'hC88830;
         5'b100_10: dmg_rgb = 24'h784818; 5'b100_11: dmg_rgb = 24'h301808;
+        // High-contrast neutral Pocket shades
+        5'b101_00: dmg_rgb = 24'hEFEFE9; 5'b101_01: dmg_rgb = 24'hB1B1AA;
+        5'b101_10: dmg_rgb = 24'h62625D; 5'b101_11: dmg_rgb = 24'h20201E;
         default:   dmg_rgb = 24'hF8F8F8;
     endcase
 end

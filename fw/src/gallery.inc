@@ -40,6 +40,62 @@ static void build_gallery(void) {
     if (!nitems) add_info("No BMP pictures", "Screenshots and prints save here");
 }
 
+typedef struct {
+    uint32_t status, ctrl, cfg;
+    volatile uint32_t *fb;
+} image_session_t;
+
+static image_session_t image_begin(void) {
+    image_session_t screen = { .status = stat_read(), .ctrl = ctrl, .cfg = REG_CFG };
+    uint32_t buffer = (screen.status >> 3) & 3;
+    if (buffer > 2) buffer = 0;
+    screen.fb = (volatile uint32_t *)sdram(FB_BASE + buffer * 0x10000u);
+    volatile uint32_t *backup = (volatile uint32_t *)sdram(0x730000u);
+    ctrl = (ctrl | C_PAUSE | C_IMAGE) & ~C_DIM;
+    ctrl_write();
+    REG_CFG = screen.cfg & ~(1u << 6);
+    for (int i = 0; i < 160 * 144 / 2; i++) backup[i] = screen.fb[i];
+    osd_clear(AT(CL_WHITE, CL_GAME));
+    osd_present();
+    return screen;
+}
+
+static void image_end(const image_session_t *screen) {
+    volatile uint32_t *backup = (volatile uint32_t *)sdram(0x730000u);
+    REG_CFG = screen->cfg;
+    for (int i = 0; i < 160 * 144 / 2; i++) {
+        uint32_t pair = backup[i];
+        screen->fb[i] = pair;
+        REG_IMAGE = rgb15(pix_rgb(pair & 0x7FFF, screen->status & 1)) | (i == 0 ? 0x8000u : 0);
+        REG_IMAGE = rgb15(pix_rgb((pair >> 16) & 0x7FFF, screen->status & 1));
+    }
+    ctrl = screen->ctrl;
+    ctrl_write();
+    osd_invalidate();
+    wait_release();
+}
+
+static void display_test(void) {
+    static const uint16_t bars[] = { 0x7FFF, 0x03FF, 0x7FE0, 0x03E0, 0x7C1F, 0x001F, 0x7C00, 0 };
+    image_session_t screen = image_begin();
+    for (int y = 0; y < 144; y++) {
+        for (int x = 0; x < 160; x++) {
+            uint16_t pixel;
+            if (y < 64) pixel = bars[x / 20];
+            else if (y < 96) pixel = (uint16_t)((x / 5) * 0x421);
+            else pixel = (x % 16 == 0 || y % 16 == 0) ? 0x7FFF : 0;
+            REG_IMAGE = pixel | ((x == 0 && y == 0) ? 0x8000u : 0);
+            if (x & 1)
+                screen.fb[(y * 160 + x) / 2] |= (uint32_t)pixel << 16;
+            else
+                screen.fb[(y * 160 + x) / 2] = pixel;
+        }
+    }
+    wait_release();
+    while (!(poll_keys(1000) & (K_B | K_Y | K_START | K_S1 | K_UMENU))) {}
+    image_end(&screen);
+}
+
 static void gallery_view(const char *path) {
     if (!(REG_ID & 16)) { message_screen("Update the bitstream", "Gallery needs bitstream 1.9.2+"); wait_ms(1800); return; }
     FIL file; UINT count; uint8_t header[54]; bmp_info_t image;
@@ -48,14 +104,8 @@ static void gallery_view(const char *path) {
         bmp_parse(header, (uint32_t)f_size(&file), &image)) {
         f_close(&file); message_screen("Unsupported photo", "Use 24 / 32-bit RGB BMP"); wait_ms(1800); return;
     }
-    uint32_t status = stat_read(), saved = ctrl, saved_cfg = REG_CFG, buffer = (status >> 3) & 3;
-    if (buffer > 2) buffer = 0;
-    volatile uint32_t *fb = (volatile uint32_t *)sdram(FB_BASE + buffer * 0x10000u);
-    volatile uint32_t *backup = (volatile uint32_t *)sdram(0x730000u);
-    ctrl = (ctrl | C_PAUSE | C_IMAGE) & ~C_DIM; ctrl_write();
-    REG_CFG = saved_cfg & ~(1u << 6); // the complete photo canvas, independent of game crop mode
-    for (int i = 0; i < 160 * 144 / 2; i++) backup[i] = fb[i];
-    osd_clear(AT(CL_WHITE, CL_GAME)); osd_present();
+    image_session_t screen = image_begin();
+    volatile uint32_t *fb = screen.fb;
     static uint8_t row[4096 * 4];
     int fit = !(image.width <= 160 && image.height > 144), pan_x = 0, pan_y = 0, bad = 0;
     wait_release();
@@ -110,12 +160,6 @@ static void gallery_view(const char *path) {
         }
     }
     f_close(&file);
-    REG_CFG = saved_cfg;
-    for (int i = 0; i < 160 * 144 / 2; i++) {
-        uint32_t pair = backup[i]; fb[i] = pair;
-        REG_IMAGE = rgb15(pix_rgb(pair & 0x7FFF, status & 1)) | (i == 0 ? 0x8000u : 0);
-        REG_IMAGE = rgb15(pix_rgb((pair >> 16) & 0x7FFF, status & 1));
-    }
-    ctrl = saved; ctrl_write(); osd_invalidate(); wait_release();
+    image_end(&screen);
     if (bad) { message_screen("Photo read failed", "Check the SD card"); wait_ms(1200); }
 }

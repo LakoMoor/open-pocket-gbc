@@ -297,7 +297,7 @@ wire [11:0] game_btn  = swap_ab ? {game_btn0[11:10], game_btn0[1], game_btn0[0],
 
 // ================================================================ Game Boy
 wire ce, ce_n, ce_2x, paused;
-ce_gen u_ce (.clk_sys(clk_sys), .pause(core_pause & ~gb_reset), .fast(fast_fwd & ~gb_reset), .ce(ce), .ce_n(ce_n), .ce_2x(ce_2x), .paused(paused));
+ce_gen u_ce (.clk_sys(clk_sys), .pause(core_pause & ~gb_reset), .fast(fast_fwd & ~gb_reset), .slow(ctrl[21] & ~gb_reset), .ce(ce), .ce_n(ce_n), .ce_2x(ce_2x), .paused(paused));
 
 // reset: power-on, loading, menu "reset game" (stretched)
 wire gb_reset = sys_rst | ~sdram_ready | loading | core_rst;
@@ -336,7 +336,7 @@ gb u_gb (
     .nCS(nCS), .PHI(), .sdram_rd(sdram_rd),
     .cgb_boot_download(1'b0), .dmg_boot_download(1'b0), .sgb_boot_download(1'b0),
     .ioctl_wr(1'b0), .ioctl_addr(25'd0), .ioctl_dout(16'd0),
-    .boot_gba_en(1'b0), .fast_boot_en(1'b0),
+    .boot_gba_en(1'b0), .fast_boot_en(ctrl[22]),
     .audio_l(audio_l), .audio_r(audio_r), .audio_no_pops(1'b0),
     .megaduck(1'b0),
     .lcd_clkena(lcd_clkena), .lcd_data(lcd_data), .lcd_data_gb(lcd_data_gb),
@@ -451,7 +451,7 @@ wire lcd_bl_core;
 lcd_st7735 #(.CLK_HZ(33_750_000)) u_lcd (
     .clk(clk_sys), .reset(sys_rst | lcd_off),
     .px_we(image_mode ? image_we : px_we), .px_first(image_mode ? image_first : px_first), .px_data(image_mode ? image_pixel : px_data),
-    .isGBC(image_mode | isGBC), .dmg_pal(dmg_pal), .gbc_raw(image_mode | gbc_raw), .crop(lcd_crop), .menu_open(menu_open & menu_dim), .dbg_on(image_mode ? 1'b0 : dbg_on), .slow(lcd_slow),
+    .isGBC(image_mode | isGBC), .dmg_pal(dmg_pal), .gbc_raw(image_mode | gbc_raw), .crop(lcd_crop), .crop_pos(image_mode ? 2'd0 : cfg[28:27]), .menu_open(menu_open & menu_dim), .dbg_on(image_mode ? 1'b0 : dbg_on), .slow(lcd_slow),
     .txt_addr(lcd_txt_a), .txt_q(lcd_txt_q),
     .lcd_scl(lcd_scl), .lcd_sda(lcd_sda), .lcd_cs(lcd_cs), .lcd_dc(lcd_dc),
     .lcd_rst(lcd_rst), .lcd_bl(lcd_bl_core)
@@ -511,7 +511,7 @@ wire        clk_audio;
 wire [15:0] aud_gl, aud_gr;
 audio_out u_audio (
     .clk(clk_sys), .ce(ce), .mute(gb_reset | paused),
-    .in_l(audio_l), .in_r(audio_r), .volume(volume),
+    .in_l(audio_l), .in_r(audio_r), .stereo(cfg[21:20]), .volume(volume),
     .clk_audio(clk_audio), .out_l(aud_gl), .out_r(aud_gr), .smp(aud_smp), .mono8(aud_mono8)
 );
 // menu sounds: a short square wave from the firmware (beep register), scaled by the volume
@@ -536,8 +536,10 @@ always @(posedge clk_sys) begin
 end
 wire signed [15:0] bp_amp = $signed({4'd0, volume, 9'd0});       // 0 .. 0x800
 wire signed [15:0] bp_s   = bp_on ? (bp_q ? bp_amp : -bp_amp) : 16'sd0;
-wire [15:0] aud_l = aud_gl + bp_s;
-wire [15:0] aud_r = aud_gr + bp_s;
+wire [15:0] aud_l = cfg[30:29] == 0 ? aud_gl + bp_s :
+                    cfg[30:29] == 1 ? bp_s : 16'd0;
+wire [15:0] aud_r = cfg[30:29] == 0 ? aud_gr + bp_s :
+                    cfg[30:29] == 2 ? bp_s : 16'd0;
 // speaker: the Game Boy channels are unipolar, so the mix carries a large DC level.
 // Remove it (one-pole high-pass, ~7 Hz), boost x1..x8 with saturation, then a
 // first-order sigma-delta at clk_sys. Pins idle low when off.
@@ -634,7 +636,8 @@ video_out #(.P480(P480)) u_video (
     .txt_addr(txt_raddr), .txt_q(txt_q[7:0]),
     .isGBC(image_mode | isGBC), .dmg_pal(dmg_pal), .gbc_raw(image_mode | gbc_raw), .disp_mode(image_mode ? 2'd0 : disp_mode),
     .osd_addr(osd_raddr), .osd_q(osd_q),
-    .scale4(1'b0), .menu_open(menu_open), .osd_dim(menu_dim), .dbg_on(dbg_on),
+    .safe_area(cfg[31]), .smaller(cfg[22]), .grid_level(cfg[24:23]), .scan_level(cfg[26:25]),
+    .menu_open(menu_open), .osd_dim(menu_dim), .dbg_on(dbg_on),
     .dbg(dbg)
 );
 

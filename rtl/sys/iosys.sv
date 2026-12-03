@@ -189,9 +189,9 @@ localparam IO_ENGINE = 16'h0000;
 // REG_ID [15:0]: bit 0 base, bit 1 stream engine, bit 2 USB audio, bit 3 MINIMAL (no HDMI, link,
 // LEDs, cartridge port or USB audio)
 `ifdef MINIMAL
-localparam IO_VERSION = 16'h0019 | IO_ENGINE; // bit 4: CPU image stream for gallery / LCD
+localparam IO_VERSION = 16'h0039 | IO_ENGINE; // bit 4: CPU image stream for gallery / LCD
 `else
-localparam IO_VERSION = 16'h0015 | IO_ENGINE;
+localparam IO_VERSION = 16'h0035 | IO_ENGINE;
 `endif
 
 // ------------------------------------------------------------ USB audio

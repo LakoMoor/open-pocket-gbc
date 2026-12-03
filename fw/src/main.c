@@ -34,7 +34,8 @@ typedef struct {
     uint8_t  spk_mode, theme, sdram_pd, lcd_slow;      // theme: TH_*
     uint8_t  dim_idx, poll_slow, menu_snd, link_en;    // LCD auto-dim: off / 15 / 30 / 60 s; link_en: 0 off, 1 Game Boy, 2 Bluetooth
     char     last_path[216];
-    uint8_t  home_scene, vprinter, rsv2[14];
+    uint8_t  home_scene, vprinter, stereo, hdmi_scale, grid_level, scan_level, crop_pos;
+    uint8_t lcd_hdmi_sleep, menu_chord, skip_intro, library_sort, safe_area, fast_boot, mute_restore, demo, rsv2[1];
     uint32_t sum;
 } settings_t;
 
@@ -71,6 +72,7 @@ static void set_defaults(void) {
     set.dmg_pal = 2;        // Pocket
     set.lcd_bri = 3;
     set.volume = 4;
+    set.mute_restore = 4;
     set.autosave = 1;
     set.toasts = 1;
     set.spk_boost = 2;      // x4
@@ -97,6 +99,7 @@ static void ctrl_bits(uint32_t mask, int on) {
 
 static const uint8_t bri_duty[4] = { 3, 7, 11, 15 };
 
+static int menu_active;
 static int lcd_dimmed;                  // LCD auto-dim active (no input for a while)
 static uint8_t preset_sel;              // Power > Preset: 0 normal, 1 battery, 2 custom
 static int preset_now(void);
@@ -104,20 +107,28 @@ static void preset_apply(int battery_preset);
 
 static int hdmi_is_off(void) { return set.hdmi_off || (REG_ID & 8); }   // 8: MINIMAL bitstream
 
+static int av_controls(void) { return (REG_ID & 32) != 0; }
+
 static void apply_settings(void) {
     int minimal = (REG_ID & 8) != 0;   // MINIMAL bitstream: no HDMI, the LCD is the screen (settings kept)
     uint32_t duty = bri_duty[set.lcd_bri & 3];
     if (lcd_dimmed) duty = 1;
-    REG_CFG = (set.disp_mode & 3) | ((set.dmg_pal & 7) << 2) | ((set.gbc_raw & 1) << 5) |
+    if (set.lcd_hdmi_sleep && av_controls() && !hdmi_is_off() && !menu_active) duty = 0;
+    uint32_t cfg = (set.disp_mode & 3) | ((set.dmg_pal & 7) << 2) | ((set.gbc_raw & 1) << 5) |
               ((set.lcd_crop & 1) << 6) | ((uint32_t)(set.dbg_on & 1) << 7) |
               (duty << 8) | ((uint32_t)(set.volume & 7) << 12) |
               ((uint32_t)(set.swap_ab & 1) << 15) | ((uint32_t)(set.speaker & 1) << 16) |
               ((uint32_t)(set.spk_boost & 3) << 17) | ((uint32_t)(set.spk_mode & 1) << 19);
-    ctrl &= ~((3u << C_SYS_SHIFT) | C_HDMI_OFF | C_LCD_OFF | C_LED | (3u << C_LED_SHIFT) | C_SDRAM_PD | C_LCD_SLOW | C_LINK | C_BT | C_PRN_VIRT);
+    if (av_controls())
+        cfg |= ((uint32_t)set.stereo << 20) | ((uint32_t)set.hdmi_scale << 22) |
+               ((uint32_t)set.grid_level << 23) | ((uint32_t)set.scan_level << 25) |
+               ((uint32_t)set.crop_pos << 27) | ((uint32_t)set.safe_area << 31);
+    REG_CFG = cfg;
+    ctrl &= ~((3u << C_SYS_SHIFT) | C_HDMI_OFF | C_LCD_OFF | C_LED | (3u << C_LED_SHIFT) | C_SDRAM_PD | C_LCD_SLOW | C_LINK | C_BT | C_PRN_VIRT | C_FAST_BOOT);
     ctrl |= ((uint32_t)set.sys_mode << C_SYS_SHIFT) | (set.hdmi_off || minimal ? C_HDMI_OFF : 0) |
             (set.lcd_off && !minimal ? C_LCD_OFF : 0) | (set.led_en ? C_LED | (uint32_t)((set.led_en - 1) & 3) << C_LED_SHIFT : 0) |
             (set.sdram_pd ? C_SDRAM_PD : 0) | (set.lcd_slow ? C_LCD_SLOW : 0) | (set.link_en == 1 ? C_LINK : 0) | (set.link_en == 2 ? C_BT : 0) |
-            (set.vprinter && !minimal ? C_PRN_VIRT : 0);
+            (set.vprinter && !minimal ? C_PRN_VIRT : 0) | (set.fast_boot && av_controls() ? C_FAST_BOOT : 0);
     ctrl_write();
 }
 
@@ -246,7 +257,6 @@ static uint32_t ram_bytes(uint8_t type, uint8_t code) {
 
 // ================================================================ toasts and screens
 static uint32_t toast_until;
-static int menu_active;
 
 static void hint(int x, int y, const char *key, const char *text, uint8_t bg) {
     osd_put(x, y, G_PILL_L | EXT, AT(CL_LINE, bg));
@@ -477,11 +487,11 @@ static int cart_write_rom(void) {
 // ================================================================ menu sounds
 static uint32_t beep_tog;
 // half period in 4 us steps, length in ms; the toggle bit makes equal beeps retrigger
-static void beep(int hp, int ms) {
-    if (!set.menu_snd) return;
+static void play_tone(int hp, int ms) {
     beep_tog ^= 1u << 31;
     REG_BEEP = beep_tog | ((uint32_t)ms << 16) | (uint32_t)hp;
 }
+static void beep(int hp, int ms) { if (set.menu_snd) play_tone(hp, ms); }
 static void snd_move(void) { beep(55, 4); }
 static void snd_ok(void)   { beep(80, 22); }
 static void snd_back(void) { beep(130, 22); }
@@ -493,7 +503,7 @@ static void snd_back(void) { beep(130, 22); }
 #define N_RECENT     8
 #define N_CHEATGAME  26
 #define N_CODES      8
-typedef struct { uint8_t src, idx, rsv[2]; uint32_t secs; char name[24]; char path[160]; } recent_t;
+typedef struct { uint8_t src, idx, pinned, rsv; uint32_t secs; char name[24]; char path[160]; } recent_t;
 typedef struct { uint32_t key; uint8_t on, n, rsv[2]; char code[N_CODES][10]; } cheatset_t;
 typedef struct { uint32_t magic; recent_t rec[N_RECENT]; cheatset_t ch[N_CHEATGAME]; uint32_t sum; } extra_t;
 static extra_t  ex;
@@ -520,7 +530,8 @@ static int recent_count(void) {
 }
 // the running game is entry 0
 static void playtime_flush(void) {
-    if (play_ms >= 1000 && ex.rec[0].src) {
+    if (play_ms >= 1000 && ex.rec[0].src == game.src && game.loaded &&
+        (game.src != 2 || !strcmp(ex.rec[0].path, game.path))) {
         ex.rec[0].secs += play_ms / 1000;
         play_ms %= 1000;
         ex_dirty = 1;
@@ -532,10 +543,27 @@ static int recent_same(const recent_t *r, int src, int idx, const char *path) {
     if (src == 1) return r->idx == idx;
     return 1;
 }
-static void recent_add(int src, int idx, const char *path, const char *name) {
-    if (src == 2 && strlen(path) >= sizeof ex.rec[0].path) return;
+static int recent_index(int src, int idx, const char *path) {
     int i = 0;
-    while (i < N_RECENT - 1 && ex.rec[i].src && !recent_same(&ex.rec[i], src, idx, path)) i++;
+    for (; i < recent_count(); i++)
+        if (recent_same(&ex.rec[i], src, idx, path)) break;
+    return i;
+}
+
+static int favorite_count(void) {
+    int count = 0;
+    for (int i = 0; i < recent_count(); i++) count += !!ex.rec[i].pinned;
+    return count;
+}
+
+static void recent_add(int src, int idx, const char *path, const char *name) {
+    play_ms = 0;
+    if (src == 2 && strlen(path) >= sizeof ex.rec[0].path) return;
+    int i = recent_index(src, idx, path);
+    if (i == N_RECENT) {
+        i--;
+        while (i && ex.rec[i].pinned) i--;
+    }
     recent_t e = ex.rec[i];
     if (!recent_same(&e, src, idx, path)) memset(&e, 0, sizeof e);
     memmove(&ex.rec[1], &ex.rec[0], i * sizeof(recent_t));
@@ -642,17 +670,18 @@ static int cheats_apply(void) {
 }
 
 // ================================================================ screenshots
-static const uint32_t dmg_pals[5][4] = {
+static const uint32_t dmg_pals[6][4] = {
     { 0xF8F8F8, 0xA8A8A8, 0x585858, 0x101010 }, { 0x9BBC0F, 0x8BAC0F, 0x306230, 0x0F380F },
     { 0xC4CFA1, 0x8B956D, 0x4D533C, 0x1F1F1F }, { 0x00B581, 0x009A71, 0x00694A, 0x004F3B },
     { 0xFFC060, 0xC88830, 0x784818, 0x301808 },
+    { 0xEFEFE9, 0xB1B1AA, 0x62625D, 0x20201E },
 };
 #define FB_BASE  0x700000u
 #define TMP_BUF  0x740000u              // free SDRAM between the framebuffers and the firmware
 #define TMP_BUF2 0x760000u
 
 static uint32_t pix_rgb(uint16_t p, int gbc) {
-    if (!gbc) return dmg_pals[set.dmg_pal % 5][p & 3];
+    if (!gbc) return dmg_pals[set.dmg_pal < 6 ? set.dmg_pal : 0][p & 3];
     uint32_t r5 = p & 31, g5 = (p >> 5) & 31, b5 = (p >> 10) & 31;
     if (set.gbc_raw) return (r5 << 19 | (r5 >> 2) << 16) | (g5 << 11 | (g5 >> 2) << 8) | (b5 << 3 | b5 >> 2);
     uint32_t r = (r5 * 26 + g5 * 4 + b5 * 2) >> 2, g = (g5 * 24 + b5 * 8) >> 2, b = (r5 * 6 + g5 * 4 + b5 * 22) >> 2;
@@ -958,6 +987,7 @@ static void reboot_firmware(void) {
 
 // ---------------------------------------------------------------- home screen
 extern const uint8_t home_rom[], home_rom_end[];
+static int demo_running;
 static int home_running;                // the home screen ROM runs in the core (no game loaded)
 
 static void start_home(void) {
@@ -1313,6 +1343,11 @@ static void cart_load_progress(uint32_t done, uint32_t total) { progress_screen(
 
 // src 1: flash index, src 2: SD path, src 3: cartridge
 static int load_game_rom(int src, int idx, const char *path) {
+    if (src == 2 && strlen(path) >= sizeof game.path) {
+        message_screen("Path too long", "Move the ROM to a shorter folder");
+        wait_ms(1200);
+        return -1;
+    }
     if (game.loaded && game.save_pending) save_write();
     // the core only resets while its clock enables run, so no pause during reset
     ctrl = (ctrl | C_CORE_RST | C_DOWNLOAD | C_OSD | C_DIM) & ~C_PAUSE;
@@ -1398,7 +1433,7 @@ static int load_game_rom(int src, int idx, const char *path) {
     game.rom_code  = rom[0x148];
     game.ram_code  = rom[0x149];
     game.cgb       = rom[0x143];
-    game.battery   = has_battery(game.cart_type);
+    game.battery   = !demo_running && has_battery(game.cart_type);
     game.save_bytes = ram_bytes(game.cart_type, game.ram_code);
     if (game.cart_type == 0x22) game.save_bytes = 256;      // MBC7 EEPROM (not kept)
 
@@ -1416,10 +1451,15 @@ static int load_game_rom(int src, int idx, const char *path) {
     vprn_reset();
     if (copy_save && game.battery && game.save_bytes) save_write();    // the SD save goes along
 
-    set.last_src = src;
-    set.last_flash = idx;
-    if (src == 2) { strncpy(set.last_path, path, sizeof set.last_path - 1); }
-    settings_save();
+    if (!demo_running) {
+        set.last_src = src;
+        set.last_flash = idx;
+        if (src == 2) {
+            if (strlen(path) < sizeof set.last_path) strcpy(set.last_path, path);
+            else set.last_path[0] = 0;
+        }
+        settings_save();
+    }
     logf("loaded %s: %u bytes, type %x, save %u\n", game.name, size, game.cart_type, game.save_bytes);
     return 0;
 }
@@ -1707,7 +1747,7 @@ static void scr_poll(void) {
         scr_mode = mode;
         scr_hdr('P', 14);
         scr_put(gbc); scr_put(raw);
-        for (int i = 0; i < 4; i++) { uint32_t v = dmg_pals[set.dmg_pal % 5][i]; scr_put(v >> 16); scr_put(v >> 8); scr_put(v); }
+        for (int i = 0; i < 4; i++) { uint32_t v = dmg_pals[set.dmg_pal < 6 ? set.dmg_pal : 0][i]; scr_put(v >> 16); scr_put(v >> 8); scr_put(v); }
     }
     int of = ((ctrl & C_OSD) ? 1 : 0) | ((ctrl & C_DIM) ? 2 : 0);
     if (of != scr_osd_flags || ((of & 1) && osd_version != scr_osd_ver)) {
@@ -1888,7 +1928,7 @@ static int status_glyphs(uint8_t *g) {
 enum {
     P_MAIN, P_LIBRARY, P_BROWSER, P_DISPLAY, P_AUDIO, P_CONTROLS, P_SYSTEM, P_INFO,
     P_CART, P_FILEACT, P_GAME, P_POWER, P_SLEEP, P_CHOICE,
-    P_RECENT, P_CHEATS, P_CHEATACT, P_CODE, P_FLACT, P_UPDATE, P_UPDCONFIRM, P_TOOLS, P_GALLERY
+    P_RECENT, P_CHEATS, P_CHEATACT, P_CODE, P_FLACT, P_UPDATE, P_UPDCONFIRM, P_TOOLS, P_GALLERY, P_FAVORITES, P_RECENT_ACTION
 };
 enum {
     I_NONE, I_RESUME, I_LIBRARY, I_SAVE, I_RESET, I_PG_DISPLAY, I_PG_AUDIO, I_PG_CONTROLS,
@@ -1898,7 +1938,8 @@ enum {
     I_SRC_CART, I_PLAY_CART, I_ERASE_CART, I_PLAY_SD, I_WRITE_CART, I_PG_POWER, I_CHOICE,
     I_PG_RECENT, I_RECENT, I_SHOT, I_PG_CHEATS, I_CHEAT, I_CHEAT_ADD, I_CHEAT_TOGGLE, I_CHEAT_EDIT,
     I_CHEAT_DEL, I_COPY_FLASH, I_FL_PLAY, I_FL_DEL, I_PG_UPDATE, I_UPD_FW, I_UPD_FPGA, I_UPD_GO,
-    I_PG_TOOLS, I_PRINTER, I_LASTPRINT, I_GALLERY, I_GDIR, I_GPHOTO, I_GUP
+    I_PG_TOOLS, I_PRINTER, I_LASTPRINT, I_GALLERY, I_GDIR, I_GPHOTO, I_GUP, I_SOUND_TEST, I_DISPLAY_TEST,
+    I_FAVORITES, I_RECENT_PLAY, I_PIN, I_RANDOM
 };
 
 typedef struct {
@@ -1910,6 +1951,7 @@ typedef struct {
     const char *const *opts;
     char     value[40];          // shown on the right
     int      arg;
+    int      rank;
 } item_t;
 
 #define MAX_ITEMS 520
@@ -1919,7 +1961,7 @@ static int page, cursor, scroll;
 static char page_title[48];
 
 static const char *const o_disp[]  = { "Original", "Pixel Grid", "Scanlines" };
-static const char *const o_pal[]   = { "Gray", "Green", "Pocket", "Light", "Amber" };
+static const char *const o_pal[]   = { "Gray", "Green", "Pocket", "Light", "Amber", "Pocket Gray" };
 static const char *const o_col[]   = { "Corrected", "Raw" };
 static const char *const o_onoff[] = { "On", "Off" };       // value 0 = on (hdmi_off, lcd_off)
 static const char *const o_offon[] = { "Off", "On" };
@@ -1939,8 +1981,16 @@ static const char *const o_spkmode[] = { "PWM 66 kHz", "Sigma-delta" };
 static const char *const o_link[]  = { "Off", "Game Boy", "Bluetooth" };
 static const char *const o_leds[]  = { "Off", "Status", "CPU Clock", "Sound", "Activity" };
 static const char *const o_scene[] = { "Synthwave", "Space", "City", "Random" };
-static uint8_t ff_on;                   // fast forward toggled in the menu
-static int ch_sel, fl_sel, upd_sel;     // selected cheat, flash game, update file
+static const char *const o_speed[]  = { "Normal", "Fast 2x", "Slow 0.5x" };
+static const char *const o_stereo[] = { "Stereo", "Narrow", "Mono" };
+static const char *const o_scale[]  = { "Standard", "Smaller" };
+static const char *const o_grid[]   = { "Light", "Dark" };
+static const char *const o_scan[]   = { "Dark", "Light" };
+static const char *const o_pos[]    = { "Center", "Top", "Bottom" };
+static const char *const o_sort[]  = { "Name", "Storage", "Recently Played" };
+static const char *const o_chord[]  = { "Select+Start", "Select+B" };
+static uint8_t speed_mode;                   // fast forward toggled in the menu
+static int ch_sel, fl_sel, upd_sel, recent_sel, recent_parent, recent_cursor;     // selected cheat, flash game, update file
 static uint8_t ed_dig[9];               // code editor: 0..15, 16 = blank
 static int ed_pos, ed_slot;             // cursor, cheat slot (-1: new code)
 static char shot_msg[40];
@@ -1967,7 +2017,7 @@ static void add_info(const char *label, const char *fmt, ...) {
 // ---------------------------------------------------------------- SD browser
 static char cur_dir[256] = "/";
 static char act_path[260];              // file chosen in the SD browser
-static int  br_cursor, br_scroll;
+static int  br_cursor, br_scroll, flash_browser, flash_cursor;
 static char name_pool[48 * 1024];
 static int  pool_used;
 
@@ -1979,8 +2029,41 @@ static int is_rom_name(const char *n) {
 
 static int item_less(const item_t *a, const item_t *b) {
     if (a->id != b->id) return a->id == I_DIR;
+    if (set.library_sort == 2 && a->rank != b->rank) return a->rank < b->rank;
     return strcasecmp(a->label, b->label) < 0;
 }
+
+static void sort_games(int first) {
+    if (set.library_sort == 1) return;
+    for (int i = first + 1; i < nitems; i++) {
+        item_t t = items[i];
+        int j = i - 1;
+        while (j >= first && item_less(&t, &items[j])) { items[j + 1] = items[j]; j--; }
+        items[j + 1] = t;
+    }
+}
+
+static int file_path(char *out, size_t size, const char *name) {
+    size_t length = strlen(cur_dir);
+    int slash = cur_dir[length - 1] != '/';
+    if (length + slash + strlen(name) >= size) return 0;
+    sfmt(out, size, "%s%s%s", cur_dir, slash ? "/" : "", name);
+    return 1;
+}
+
+static int library_game(const item_t *it) {
+    return it->id == I_FILE || it->id == I_FLASH_GAME;
+}
+
+static void add_random_game(void) {
+    for (int i = 0; i < nitems; i++) {
+        if (library_game(&items[i]) && nitems < MAX_ITEMS) {
+            add(I_RANDOM, G_PLAY, "Random Game", "Play a ROM from this list.");
+            break;
+        }
+    }
+}
+
 
 static void build_browser(void) {
     nitems = 0;
@@ -2001,18 +2084,15 @@ static void build_browser(void) {
         pool_used += n;
         item_t *it = add(dir ? I_DIR : I_FILE, dir ? G_FOLDER : G_CART, s, 0);
         if (!dir) {
+            char path[260];
+            it->rank = file_path(path, sizeof path, s) ? recent_index(2, 0, path) : N_RECENT;
             if (fi.fsize >= 1024 * 1024) sfmt(it->value, sizeof it->value, "%u.%u MB", fi.fsize >> 20, ((fi.fsize >> 10) & 1023) * 10 / 1024);
             else sfmt(it->value, sizeof it->value, "%u KB", fi.fsize >> 10);
         }
     }
     f_closedir(&d);
-    // insertion sort: folders first, then by name
-    for (int i = first + 1; i < nitems; i++) {
-        item_t t = items[i];
-        int j = i - 1;
-        while (j >= first && item_less(&t, &items[j])) { items[j + 1] = items[j]; j--; }
-        items[j + 1] = t;
-    }
+    sort_games(first);
+    add_random_game();
 }
 
 // ---------------------------------------------------------------- page builders
@@ -2024,7 +2104,7 @@ static char   ch_parent[48];
 
 // game items shared by the main page and the Game page
 static void add_game_extras(void) {
-    add_opt(G_PLAY, "Fast Forward", "Double speed while on. Holding R on a DualShock does the same.", &ff_on, 2, o_offon);
+    add_opt(G_PLAY, "Game Speed", "Holding R on a DualShock temporarily doubles speed.", &speed_mode, av_controls() ? 3 : 2, o_speed);
     item_t *it = add(I_SHOT, G_DISPLAY, "Screenshot", "Save the picture as a BMP in /Screenshots on the SD card.");
     if (shot_msg[0]) strncpy(it->value, shot_msg, sizeof it->value - 1);
     it = add(I_PG_CHEATS, G_STAR, "Cheats", "Game Genie codes for this game.");
@@ -2034,6 +2114,17 @@ static void add_game_extras(void) {
         for (int i = 0; i < cs->n; i++) on += (cs->on >> i) & 1;
         sfmt(it->value, sizeof it->value, "%d on", on);
     }
+}
+
+static void rom_card(const uint8_t *header, uint32_t bytes) {
+    uint8_t type = header[0x147 - 0x143];
+    uint32_t ram = ram_bytes(type, header[0x149 - 0x143]);
+    add_info("System", "%s", header[0] == 0xC0 ? "GBC only" :
+             header[0] == 0x80 ? "GB / GBC" : "Game Boy");
+    add_info("ROM", "%u KB", bytes >> 10);
+    add_info("Mapper", "%s", mapper_name(type));
+    add_info("Battery", "%s", has_battery(type) ? "Yes" : "No");
+    if (ram) add_info("Save RAM", "%u bytes", ram);
 }
 
 static void build_page(void) {
@@ -2086,16 +2177,27 @@ static void build_page(void) {
         break;
     }
     case P_RECENT:
-        strcpy(page_title, "Recent");
+    case P_FAVORITES:
+        strcpy(page_title, page == P_FAVORITES ? "Favorites" : "Recent");
         for (int i = 0; i < recent_count(); i++) {
             recent_t *r = &ex.rec[i];
-            item_t *it = add(I_RECENT, r->src == 2 ? G_SDCARD : r->src == 3 ? G_CART : G_FLASH, r->name,
+            if (page == P_FAVORITES && !r->pinned) continue;
+            item_t *it = add(I_RECENT, r->pinned ? G_STAR : r->src == 2 ? G_SDCARD : r->src == 3 ? G_CART : G_FLASH, r->name,
                              r->src == 2 ? "From the SD card." : r->src == 3 ? "From the cartridge." : "From the internal flash.");
             it->arg = i;
             uint32_t secs = r->secs + (i == 0 && game.loaded ? play_ms / 1000 : 0);
             fmt_playtime(it->value, sizeof it->value, secs);
         }
+        if (!nitems) add_info("No favorites", "Pin games from Recent");
         break;
+    case P_RECENT_ACTION: {
+        recent_t *r = &ex.rec[recent_sel];
+        strcpy(page_title, r->name);
+        add(I_RECENT_PLAY, G_PLAY, "Play", "Load this game.");
+        add(I_PIN, G_STAR, r->pinned ? "Remove Favorite" : "Add Favorite",
+            "Keep this game in Favorites. Up to seven games.");
+        break;
+    }
     case P_CHEATS: {
         strcpy(page_title, "Cheats");
         cheatset_t *cs = cheats_for(0);
@@ -2145,7 +2247,9 @@ static void build_page(void) {
         strncpy(page_title, fl_dir[fl_sel].name, sizeof page_title - 1);
         add(I_FL_PLAY, G_PLAY, "Play", "Load the game from the internal flash.");
         add(I_FL_DEL, G_RESET, "Delete from Flash", "Remove the game; its save goes with it.");
-        add_info("Size", "%u KB", fl_dir[fl_sel].size >> 10);
+        uint8_t header[7];
+        flash_read(GAMES_BASE + fl_dir[fl_sel].ofs + 0x143, header, sizeof header);
+        rom_card(header, fl_dir[fl_sel].size);
         break;
     case P_UPDATE: {
         strcpy(page_title, "System Update");
@@ -2198,6 +2302,9 @@ static void build_page(void) {
         sfmt(it->value, sizeof it->value, "%d games", fl_count);
         it = add(I_SRC_CART, G_CART, "Cartridge", "External W25Q flash with a game written from the SD card, or an original cartridge in the cartridge reader.");
         strncpy(it->value, cart_valid ? cart.name : cart_size ? "Empty" : "Not found", 22);
+        it = add(I_FAVORITES, G_STAR, "Favorites", "Pinned games. S2 held at startup launches the first favorite.");
+        sfmt(it->value, sizeof it->value, "%d", favorite_count());
+        add_opt(G_GEAR, "Sort Games", "Order games in the SD and internal flash lists.", &set.library_sort, 3, o_sort);
         break;
     }
     case P_CART: {
@@ -2233,28 +2340,50 @@ static void build_page(void) {
         strncpy(it->value, cart_size ? (cart_valid ? "replaces game" : "empty") : "no chip", 22);
         it = add(I_COPY_FLASH, G_FLASH, "Copy to Internal Flash", "Add the game to the internal flash, so it plays without the card.");
         sfmt(it->value, sizeof it->value, "%d / 15", fl_count);
+        FIL file;
+        if (f_open(&file, act_path, FA_READ) == FR_OK) {
+            uint8_t header[7];
+            UINT got;
+            if (f_lseek(&file, 0x143) == FR_OK && f_read(&file, header, sizeof header, &got) == FR_OK && got == sizeof header)
+                rom_card(header, (uint32_t)f_size(&file));
+            f_close(&file);
+        }
         break;
     }
     case P_BROWSER:
-        if (page_title[0] == 'I') {             // internal flash list
+        if (flash_browser) {
             for (int i = 0; i < fl_count; i++) {
                 item_t *f = add(I_FLASH_GAME, G_CART, fl_dir[i].name, 0);
                 f->arg = i;
+                f->rank = recent_index(1, i, 0);
                 sfmt(f->value, sizeof f->value, "%u KB", fl_dir[i].size >> 10);
                 if (game.loaded && game.src == 1 && game.flash_idx == i) strcpy(f->value, "Playing");
             }
+            sort_games(0);
+            add_random_game();
         } else build_browser();
         break;
     case P_DISPLAY:
         strcpy(page_title, "Display");
         add_opt(G_DISPLAY, "Display Mode", "How each Game Boy pixel is drawn on HDMI. Pixel Grid imitates the LCD.", &set.disp_mode, 3, o_disp);
-        add_opt(G_STAR, "DMG Palette", "Colours for original Game Boy games.", &set.dmg_pal, 5, o_pal);
+        add_opt(G_STAR, "DMG Palette", "Colours for original Game Boy games.", &set.dmg_pal, av_controls() ? 6 : 5, o_pal);
         add_opt(G_STAR, "GBC Colors", "Corrected imitates the GBC screen. Raw shows the colours as stored.", &set.gbc_raw, 2, o_col);
         add_opt(G_DISPLAY, "HDMI Output", "Off powers down the HDMI clock to save energy. Hold S1 for 1 s to toggle.", &set.hdmi_off, 2, o_onoff);
         add_opt(G_DISPLAY, "SPI LCD", "The 1.44 inch 128x128 screen. Off stops it and its backlight.", &set.lcd_off, 2, o_onoff);
         add_opt(G_DISPLAY, "LCD Scaling", "Fit scales 160x144 to 128x115. Crop shows the centre 1:1.", &set.lcd_crop, 2, o_crop);
         add_opt(G_POWER, "LCD Backlight", "Lower brightness uses less power.", &set.lcd_bri, 4, o_bri);
         add_opt(G_INFO, "Debug Overlay", "FPS, buttons and cartridge info in the HDMI border.", &set.dbg_on, 2, o_offon);
+        if (av_controls()) {
+            if (!(REG_ID & 8)) {
+                add_opt(G_DISPLAY, "HDMI Scale", "Standard is 3x at 480p or 5x at 720p. Smaller leaves more room around the game.", &set.hdmi_scale, 2, o_scale);
+                add_opt(G_DISPLAY, "TV Safe Area", "Move menu text away from clipped TV edges.", &set.safe_area, 2, o_offon);
+                add_opt(G_DISPLAY, "Grid Strength", "Darken the edges of each pixel in Pixel Grid mode.", &set.grid_level, 2, o_grid);
+                add_opt(G_DISPLAY, "Scanline Strength", "Darken the last line of each pixel in Scanlines mode.", &set.scan_level, 2, o_scan);
+                add_opt(G_POWER, "LCD Off In Play", "Turn the backlight off while playing with HDMI enabled.", &set.lcd_hdmi_sleep, 2, o_offon);
+            }
+            add_opt(G_DISPLAY, "LCD Crop Position", "Choose which vertical part of the game remains visible in Crop mode.", &set.crop_pos, 3, o_pos);
+        }
+        if (REG_ID & 16) add(I_DISPLAY_TEST, G_DISPLAY, "Test Pattern", "Color bars, grayscale and a grid on both displays.");
         break;
     case P_AUDIO:
         strcpy(page_title, "Audio");
@@ -2263,6 +2392,10 @@ static void build_page(void) {
         add_opt(G_AUDIO, "Speaker Signal", "PWM suits buzzers and transistors; sigma-delta needs an RC filter or amp.", &set.spk_mode, 2, o_spkmode);
         add_opt(G_AUDIO, "Speaker Boost", "Extra gain for the speaker. Too high clips loud sounds.", &set.spk_boost, 4, o_boost);
         add_opt(G_AUDIO, "Menu Sounds", "Short clicks when moving and selecting in the menu.", &set.menu_snd, 2, o_offon);
+        if (av_controls()) {
+            add_opt(G_AUDIO, "Channel Mix", "Original stereo, narrower stereo, or the same mix in both channels.", &set.stereo, 3, o_stereo);
+            if (!(REG_ID & 8)) add(I_SOUND_TEST, G_AUDIO, "Test L / R", "Play a tone on HDMI left, then right.");
+        }
         break;
     case P_CONTROLS:
         strcpy(page_title, "Controls");
@@ -2270,8 +2403,10 @@ static void build_page(void) {
         add_opt(G_PAD, "Link Port", "Game Boy: link cable on pins 41 SC, 42 SI, 56 SO (level shifter). Bluetooth: a ZS-040 / HC-05 at 115200, its TX on 42, RX on 56.", &set.link_en, 3, o_link);
         add_info("Fast forward", "Hold R (DualShock)");
         add_info("Screenshot", "L (DualShock)");
-        add_info("Open menu", "SELECT + START, S1");
+        add_opt(G_PAD, "Menu Shortcut", "Hold Select and press the selected button. S1 also opens the menu.", &set.menu_chord, 2, o_chord);
         add_info("HDMI on / off", "Hold S1");
+        add_info("Open library", "Select + Down");
+        add_info("Mute / unmute", "Select + Up");
         add_info("Reset game", "S2");
         add_info("Battery preset", "Hold S2");
         add_info("Navigate", "D-pad, A, B");
@@ -2284,6 +2419,9 @@ static void build_page(void) {
         add_opt(G_CHECK, "Save Notifications", "Show a short message when the save was written.", &set.toasts, 2, o_offon);
         add_opt(G_PLAY, "Start-up", "Start the last game or open the menu at power-up.", &set.boot_menu, 2, o_boot);
         add_opt(G_STAR, "Home Screen", "The animated scene behind the menu while no game is loaded.", &set.home_scene, 4, o_scene);
+        if (av_controls()) add_opt(G_PLAY, "Fast Boot ROM", "Skip the Game Boy boot animation on the next reset.", &set.fast_boot, 2, o_offon);
+        add_opt(G_PLAY, "Skip Home Intro", "Open the menu immediately on the home screen.", &set.skip_intro, 2, o_offon);
+        add_opt(G_PLAY, "Attract Mode", "After 30 seconds idle on the home screen, run /Demo.gb from SD. Press a button to exit.", &set.demo, 2, o_offon);
         add(I_DEFAULTS, G_RESET, "Reset Settings", "Restore all settings to their defaults.");
         add(I_PG_UPDATE, G_FLASH, "System Update", "Install new firmware or FPGA bitstream from the SD card.");
         break;
@@ -2457,7 +2595,7 @@ static void draw_list(int x0, int y0, int w, int rows, const lstyle_t *st, int s
 }
 
 static const char *title_now(char *buf, int n) {
-    if (page == P_BROWSER && page_title[0] != 'I') {
+    if (page == P_BROWSER && !flash_browser) {
         int l = (int)strlen(cur_dir);
         sfmt(buf, n, "SD %s", l > 20 ? cur_dir + l - 20 : cur_dir);
         return buf;
@@ -2622,7 +2760,7 @@ static void draw_bios(void) {
 static const char *term_path(char *buf, int n) {
     char t[48];
     if (page == P_MAIN) sfmt(buf, n, "~");
-    else if (page == P_BROWSER && page_title[0] != 'I') sfmt(buf, n, "/sd%s", strcmp(cur_dir, "/") ? cur_dir : "");
+    else if (page == P_BROWSER && !flash_browser) sfmt(buf, n, "/sd%s", strcmp(cur_dir, "/") ? cur_dir : "");
     else {
         lowcase(t, page_title, sizeof t);
         for (char *p = t; *p; p++) if (*p == ' ') *p = '-';
@@ -2730,7 +2868,7 @@ static void lcd_footer(int x0, int w, int y, uint8_t bg, uint8_t vcol, uint8_t h
 
 static const char *lcd_title(void) {
     if (page == P_MAIN) return "Open Pocket";
-    if (page == P_BROWSER) return page_title[0] == 'I' ? "Flash" : "SD Card";
+    if (page == P_BROWSER) return flash_browser ? "Flash" : "SD Card";
     return page_title;
 }
 
@@ -3145,6 +3283,7 @@ static int opt_changed(item_t *it) {
         go(P_POWER, 1);
         return 1;
     }
+    if (it->val == &set.volume && set.volume) set.mute_restore = set.volume;
     if (it->val == &set.theme) { osd_invalidate(); build_cats(); }
     if (it->val == &set.home_scene && home_running) start_home();
     if (it->val == &set.vprinter) vprn_reset();
@@ -3256,9 +3395,35 @@ static int activate(item_t *it, int dir) {
         go(page, 1);
         break;
     }
-    case I_RESET: reset_game(); return 1;
+    case I_RESET: {
+        message_screen("Restart game?", "A Restart   B Cancel");
+        wait_release();
+        uint32_t key;
+        do key = poll_keys(1000); while (!(key & (K_A | K_X | K_B | K_Y | K_START | K_S1)));
+        if (key & (K_A | K_X)) { reset_game(); return 1; }
+        osd_invalidate();
+        break;
+    }
     case I_PG_DISPLAY: go(P_DISPLAY, 0); break;
     case I_PG_AUDIO: go(P_AUDIO, 0); break;
+    case I_SOUND_TEST: {
+        uint32_t cfg = REG_CFG;
+        if (set.volume == 0) {
+            message_screen("Audio is muted", "Raise the volume to test HDMI");
+            wait_ms(1000);
+        } else {
+            for (uint32_t channel = 1; channel <= 2; channel++) {
+                message_screen("HDMI Audio Test", channel == 1 ? "Left" : "Right");
+                REG_CFG = cfg | (channel << 29);
+                play_tone(283, 350);
+                wait_ms(550);
+            }
+            REG_CFG = cfg;
+        }
+        osd_invalidate();
+        break;
+    }
+    case I_DISPLAY_TEST: display_test(); break;
     case I_PG_CONTROLS: go(P_CONTROLS, 0); break;
     case I_PG_SYSTEM: go(P_SYSTEM, 0); break;
     case I_PG_INFO: go(P_INFO, 0); break;
@@ -3267,13 +3432,32 @@ static int activate(item_t *it, int dir) {
     case I_SRC_SD:
         if (!sd_mounted) { message_screen("Reading SD card", ""); sd_mount(); }
         if (!sd_mounted) { message_screen("No SD card", "Insert a FAT32 or exFAT card"); wait_ms(1500); osd_invalidate(); go(P_LIBRARY, 1); break; }
-        page_title[0] = 'S';
+        flash_browser = 0;
         strcpy(cur_dir, "/");
+        if (set.last_src == 2 && set.last_path[0] == '/') {
+            const char *slash = strrchr(set.last_path, '/');
+            if (slash != set.last_path) {
+                char parent[sizeof cur_dir];
+                size_t length = (size_t)(slash - set.last_path);
+                memcpy(parent, set.last_path, length);
+                parent[length] = 0;
+                FILINFO info;
+                if (f_stat(parent, &info) == FR_OK && (info.fattrib & AM_DIR)) strcpy(cur_dir, parent);
+            }
+        }
         go(P_BROWSER, 0);
+        for (int i = 0; i < nitems; i++) {
+            char path[260];
+            if (items[i].id == I_FILE && set.last_src == 2 && file_path(path, sizeof path, items[i].label) &&
+                !strcmp(path, set.last_path)) { cursor = i; break; }
+        }
         break;
     case I_SRC_FLASH:
+        flash_browser = 1;
         strcpy(page_title, "Internal Flash");
         go(P_BROWSER, 0);
+        for (int i = 0; i < nitems; i++)
+            if (items[i].id == I_FLASH_GAME && set.last_src == 1 && items[i].arg == set.last_flash) { cursor = i; break; }
         break;
     case I_DIR: {
         int n = (int)strlen(cur_dir);
@@ -3291,8 +3475,10 @@ static int activate(item_t *it, int dir) {
         break;
     }
     case I_FILE: {
-        int n = (int)strlen(cur_dir);
-        sfmt(act_path, sizeof act_path, "%s%s%s", cur_dir, cur_dir[n - 1] == '/' ? "" : "/", it->label);
+        if (!file_path(act_path, sizeof act_path, it->label)) {
+            message_screen("Path too long", "Move the ROM to a shorter folder");
+            wait_ms(1200); osd_invalidate(); break;
+        }
         strncpy(page_title, it->label, sizeof page_title - 1);
         page_title[sizeof page_title - 1] = 0;
         br_cursor = cursor;
@@ -3335,6 +3521,7 @@ static int activate(item_t *it, int dir) {
         break;
     case I_FLASH_GAME:
         fl_sel = it->arg;
+        flash_cursor = cursor;
         go(P_FLACT, 0);
         break;
     case I_FL_PLAY:
@@ -3356,6 +3543,25 @@ static int activate(item_t *it, int dir) {
         go(P_FILEACT, 1);
         break;
     case I_PG_RECENT: go(P_RECENT, 0); break;
+    case I_FAVORITES: go(P_FAVORITES, 0); break;
+    case I_RANDOM: {
+        unsigned count = 0;
+        for (int i = 0; i < nitems; i++) count += library_game(&items[i]);
+        if (!count) break;
+        uint32_t seed = ms_now();
+        seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5;
+        unsigned choice = seed % count;
+        for (int i = 0; i < nitems; i++) {
+            if (!library_game(&items[i]) || choice-- != 0) continue;
+            char path[260];
+            int result = items[i].id == I_FLASH_GAME ? load_game(1, items[i].arg, 0) :
+                         file_path(path, sizeof path, items[i].label) ? load_game(2, 0, path) : -1;
+            if (result == 0) return 1;
+            osd_invalidate();
+            break;
+        }
+        break;
+    }
     case I_PG_TOOLS: go(P_TOOLS, 0); break;
     case I_GALLERY:
         if (!sd_mounted) sd_mount();
@@ -3382,15 +3588,35 @@ static int activate(item_t *it, int dir) {
         build_cats();
         go(P_TOOLS, 0);
         break;
-    case I_RECENT: {
-        recent_t r = ex.rec[it->arg];
+    case I_RECENT:
+        recent_sel = it->arg;
+        recent_parent = page;
+        recent_cursor = cursor;
+        go(P_RECENT_ACTION, 0);
+        break;
+    case I_PIN: {
+        recent_t *r = &ex.rec[recent_sel];
+        if (r->pinned || favorite_count() < N_RECENT - 1) {
+            r->pinned ^= 1;
+            ex_dirty = 1;
+            extra_save();
+        } else {
+            message_screen("Favorites full", "Remove one favorite first");
+            wait_ms(1100);
+            osd_invalidate();
+        }
+        go(P_RECENT_ACTION, 1);
+        break;
+    }
+    case I_RECENT_PLAY: {
+        recent_t r = ex.rec[recent_sel];
         int ok = -1;
         if (r.src == 2) { if (!sd_mounted) sd_mount(); ok = load_game(2, 0, r.path); }
         else if (r.src == 1 && r.idx < fl_count) ok = load_game(1, r.idx, 0);
         else if (r.src == 3) { cart_probe(); ok = load_game(3, 0, 0); }
         if (ok == 0) return 1;
         osd_invalidate();
-        go(P_RECENT, 1);
+        go(P_RECENT_ACTION, 1);
         break;
     }
     case I_SHOT: {
@@ -3496,16 +3722,18 @@ static int back(void) {
         break;
     case P_CHOICE: go(ch_ret_page, 0); cursor = ch_ret_cursor; break;
     case P_CHEATACT: go(P_CHEATS, 0); cursor = ch_sel; break;
+    case P_RECENT_ACTION: go(recent_parent, 0); if (recent_cursor < nitems) cursor = recent_cursor; break;
+    case P_FAVORITES: go(P_LIBRARY, 0); cursor = 3; break;
     case P_CODE: go(ed_slot >= 0 ? P_CHEATACT : P_CHEATS, 0); break;
-    case P_FLACT: strcpy(page_title, "Internal Flash"); go(P_BROWSER, 0); cursor = fl_sel; break;
+    case P_FLACT: strcpy(page_title, "Internal Flash"); go(P_BROWSER, 0); if (flash_cursor < nitems) cursor = flash_cursor; break;
     case P_UPDCONFIRM: go(P_UPDATE, 0); cursor = upd_sel ? 2 : 1; break;
     case P_MAIN: return game.loaded || home_running;
     case P_BROWSER:
-        if (page_title[0] != 'I' && strcmp(cur_dir, "/")) {
+        if (!flash_browser && strcmp(cur_dir, "/")) {
             char *sl = strrchr(cur_dir, '/');
             if (sl == cur_dir) cur_dir[1] = 0; else if (sl) *sl = 0;
             go(P_BROWSER, 0);
-        } else { go(P_LIBRARY, 0); cursor = page_title[0] == 'I' ? 1 : 0; }
+        } else { go(P_LIBRARY, 0); cursor = flash_browser ? 1 : 0; }
         break;
     case P_CART: go(P_LIBRARY, 0); cursor = 2; break;
     case P_FILEACT:
@@ -3528,7 +3756,7 @@ static int back(void) {
     return 0;
 }
 
-static void menu_run(void) {
+static void menu_run(int open_library) {
     menu_active = 1;
     playtime_flush();
     extra_save();
@@ -3543,6 +3771,14 @@ static void menu_run(void) {
     focus = 0;
     cat = 0;
     go_home(0);
+    if (open_library) {
+        go(P_LIBRARY, 0);
+        if (two_level()) {
+            for (int i = 0; i < ncats; i++)
+                if (cats[i].page == P_LIBRARY) { cat = i; break; }
+            focus = 1;
+        }
+    }
     int quit = 0;
     uint32_t refresh = ms_now();
     while (!quit) {
@@ -3552,6 +3788,19 @@ static void menu_run(void) {
         uint32_t now = ms_now();
         if (sleep_after_ms() && (now - last_input_ms) > sleep_after_ms()) { do_sleep(); osd_invalidate(); }
         if (!k) {
+            if (set.demo && home_running && sd_mounted && now - last_input_ms >= 30000) {
+                FILINFO demo;
+                if (f_stat("/Demo.gb", &demo) == FR_OK && !(demo.fattrib & AM_DIR) &&
+                    demo.fsize >= 0x8000 && demo.fsize <= ROM_MAX) {
+                    demo_running = 1;
+                    home_running = 0;
+                    if (load_game_rom(2, 0, "/Demo.gb") == 0) break;
+                    demo_running = 0;
+                    start_home();
+                    osd_invalidate();
+                }
+                last_input_ms = ms_now();
+            }
             if (now - refresh > 900 && (page == P_INFO || page == P_GAME || page == P_MAIN)) { build_page(); refresh = now; }
             continue;
         }
@@ -3591,12 +3840,12 @@ static void menu_run(void) {
             continue;
         }
 
-        if (k & K_UP) {
+        if (nitems && (k & K_UP)) {
             int c = cursor;
             do c = c ? c - 1 : nitems - 1; while (!selectable(c) && c != cursor);
             cursor = c;
         }
-        if (k & K_DOWN) {
+        if (nitems && (k & K_DOWN)) {
             int c = cursor;
             do c = (c + 1) % (nitems ? nitems : 1); while (!selectable(c) && c != cursor);
             cursor = c;
@@ -3616,6 +3865,7 @@ static void menu_run(void) {
     draw_menu();
     wait_release();
     menu_active = 0;
+    apply_settings();
     ctrl &= ~(C_OSD | C_DIM | C_PAUSE);
     ctrl_write();
     osd_invalidate();
@@ -3697,6 +3947,21 @@ int main(void) {
         if (set.theme >= 8) set.theme = 1;
         if (set.home_scene > 3) set.home_scene = 0;
         if (set.vprinter > 1) set.vprinter = 0;
+        if (set.dmg_pal >= (av_controls() ? 6 : 5)) set.dmg_pal = 2;
+        if (set.stereo >= 3) set.stereo = 0;
+        if (set.hdmi_scale > 1) set.hdmi_scale = 0;
+        if (set.grid_level > 1) set.grid_level = 0;
+        if (set.scan_level > 1) set.scan_level = 0;
+        if (set.crop_pos >= 3) set.crop_pos = 0;
+        if (set.lcd_hdmi_sleep > 1) set.lcd_hdmi_sleep = 0;
+        if (set.menu_chord > 1) set.menu_chord = 0;
+        if (set.safe_area > 1) set.safe_area = 0;
+        if (set.fast_boot > 1) set.fast_boot = 0;
+        if (!set.mute_restore || set.mute_restore > 4) set.mute_restore = 4;
+        if (set.demo > 1) set.demo = 0;
+        if (set.skip_intro > 1) set.skip_intro = 0;
+        if (set.library_sort >= 3) set.library_sort = 0;
+        set.last_path[sizeof set.last_path - 1] = 0;
         set_stored = set;
     }
     apply_settings();
@@ -3711,7 +3976,19 @@ int main(void) {
 
     int started = 0;
     logf("start-up: menu %d, last src %d idx %d, theme %d\n", set.boot_menu, set.last_src, set.last_flash, set.theme);
-    if (!set.boot_menu) {
+    if (REG_IN & K_S2) {
+        for (int i = 0; i < recent_count(); i++) {
+            recent_t r = ex.rec[i];
+            if (!r.pinned) continue;
+            if (r.src == 1 && r.idx < fl_count) started = load_game(1, r.idx, 0) == 0;
+            if (r.src == 2 && sd_mounted) started = load_game(2, 0, r.path) == 0;
+            if (r.src == 3 && cart_valid && !strncmp(r.name, cart.name, sizeof r.name - 1))
+                started = load_game(3, 0, 0) == 0;
+            if (started) break;
+        }
+        wait_release();
+    }
+    if (!started && !set.boot_menu) {
         if (set.last_src == 2 && sd_mounted && set.last_path[0]) started = load_game(2, 0, set.last_path) == 0;
         if (!started && set.last_src == 3 && cart_valid) started = load_game(3, 0, 0) == 0;
         if (!started && set.last_src == 1 && set.last_flash < fl_count) started = load_game(1, set.last_flash, 0) == 0;
@@ -3724,8 +4001,8 @@ int main(void) {
         // the intro plays for about 3.5 s, then the menu opens; a button opens it at once
         uint32_t t0 = ms_now();
         wait_release();
-        while (ms_now() - t0 < 3500 && !(REG_IN & (K_PAD | K_S1))) { REG_WAIT = 100; (void)REG_WAIT; }
-        menu_run();
+        while (!set.skip_intro && ms_now() - t0 < 3500 && !(REG_IN & (K_PAD | K_S1))) { REG_WAIT = 100; (void)REG_WAIT; }
+        menu_run(0);
     }
     flash_sleep();
 
@@ -3744,6 +4021,15 @@ int main(void) {
         uint32_t rel = held & ~in;
         if (in != held) last_input_ms = now;
         held = in;
+        if (demo_running) {
+            if (press) {
+                demo_running = 0;
+                start_home();
+                stat_read();             // discard writes to the demo's temporary cartridge RAM
+                menu_run(0);
+            }
+            continue;
+        }
 
         // S1: short press = menu, hold 1 s = HDMI on / off
         if (press & K_S1) { s1_down = now; s1_long = 0; }
@@ -3764,8 +4050,18 @@ int main(void) {
             logf("power preset: %s\n", to_batt ? "battery" : "normal");
             if (!to_batt) toast("Normal power", G_POWER, CL_GB3);
         }
+        uint32_t chord = K_SEL | (set.menu_chord ? K_B : K_START);
         int open = ((rel & K_S1) && !s1_long && now - s1_down >= 20) || (press & K_UMENU) ||
-                   ((in & K_SEL) && (in & K_START) && (press & (K_SEL | K_START)));
+                   ((in & chord) == chord && (press & chord));
+        int open_library = game.loaded && (in & (K_SEL | K_DOWN)) == (K_SEL | K_DOWN) &&
+                           (press & (K_SEL | K_DOWN));
+        if (game.loaded && (in & (K_SEL | K_UP)) == (K_SEL | K_UP) && (press & (K_SEL | K_UP))) {
+            if (set.volume) { set.mute_restore = set.volume; set.volume = 0; }
+            else set.volume = set.mute_restore;
+            apply_settings();
+            settings_save();
+            toast(set.volume ? "Sound on" : "Muted", G_AUDIO, CL_BLUE);
+        }
         if (home_running && (press & (K_A | K_X | K_START))) open = 1;     // PRESS START
         if (set.vprinter && game.loaded && !(REG_ID & 8)) {
             vprn_poll(now);
@@ -3777,8 +4073,13 @@ int main(void) {
         // play time (gaps over 5 s are the menu or sleep), fast forward, screenshot on L
         if (game.loaded && !(ctrl & C_PAUSE) && now - pt_last < 5000) play_ms += now - pt_last;
         pt_last = now;
-        int ff = game.loaded && (ff_on || (in & K_R));
-        if (ff != !!(ctrl & C_FAST)) ctrl_bits(C_FAST, ff);
+        int ff = game.loaded && (speed_mode == 1 || (in & K_R));
+        int slow = game.loaded && av_controls() && speed_mode == 2 && !ff;
+        uint32_t speed_bits = (ff ? C_FAST : 0) | (slow ? C_SLOW : 0);
+        if ((ctrl & (C_FAST | C_SLOW)) != speed_bits) {
+            ctrl = (ctrl & ~(C_FAST | C_SLOW)) | speed_bits;
+            ctrl_write();
+        }
         if ((press & K_L) && game.loaded) {
             if (screenshot(0, 0) == 0) toast("Screenshot saved", G_CHECK, CL_GB3);
             else toast("Screenshot failed", G_INFO, CL_RED);
@@ -3787,9 +4088,9 @@ int main(void) {
 
         uint32_t st = stat_read();
         if (st & 4) { game.save_pending = 1; game.dirty_ms = now; }
-        if (open) {
+        if (open || open_library) {
             if (toast_until) { toast_until = 0; ctrl_bits(C_OSD, 0); }
-            menu_run();
+            menu_run(open_library);
             continue;
         }
         if (set.autosave && game.save_pending && now - game.dirty_ms > 2000) {

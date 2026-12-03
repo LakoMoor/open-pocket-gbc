@@ -28,6 +28,7 @@ module lcd_st7735 #(
     input       [2:0] dmg_pal,
     input             gbc_raw,
     input             crop,
+    input       [1:0] crop_pos,    // center, top, bottom
     input             menu_open,
     input             dbg_on,        // debug status line in the top text row
     input             slow,          // battery mode: ~30 fps (16 ms pause between frames)
@@ -118,9 +119,10 @@ reg [6:0]  s2_ox, s2_crow;
 reg [2:0]  s2_vy;
 reg [4:0]  s2_vg;
 reg        s2_crop;
-wire       in_crop = (s1_x >= 8'd16) && (s1_x < 8'd144) && (s1_y >= 8'd8) && (s1_y < 8'd136);
-wire [7:0] crop_x  = s1_x - 8'd16;
-wire [7:0] crop_y  = s1_y - 8'd8;
+wire [7:0] crop_top = crop_pos == 1 ? 8'd0 : crop_pos == 2 ? 8'd16 : 8'd8;
+wire [7:0] crop_x = s1_x - 8'd16;
+wire [7:0] crop_y = s1_y - crop_top;
+wire       in_crop = !crop_x[7] && !crop_y[7] && s1_y < 8'd144;
 always @(posedge clk) begin
     s2_v <= 0;
     if (s1_v) begin

@@ -78,6 +78,14 @@ python tools/lcd_shot.py lcd.png --osd hdmi.png --keys "M . D D"
 | | Reset Settings | | defaults (the last game is kept) |
 | Info | | | game, cartridge, ROM and save size, mode, source, SD card size, flash ID, uptime, firmware |
 
+Library → **Sort Games** selects title, storage order, or most recently played. The browser remembers the last game for the active source. SD and internal-flash game cards show model, mapper, size, and battery. **Random Game** picks a ROM from the open list. Pin up to seven games from **Recent**, then open them from **Library → Favorites**. Hold **S2** at power-up to load the first available favorite.
+
+**Select + Down** opens the library while playing. **Select + Up** toggles mute and restores the previous volume. Resetting from the menu asks for confirmation. **Controls → Menu Shortcut** switches between Select + Start and Select + B. S1 opens the menu in either case.
+
+The matching bitstream adds **Game Speed** (normal, 2× and 0.5×), **Fast Boot ROM**, **Channel Mix** (stereo, narrow and mono), and an HDMI left/right test. On Display, **HDMI Scale** selects 3× or 2× at 480p and 5× or 4× at 720p. **TV Safe Area** moves menu text inward. **Grid Strength** and **Scanline Strength** adjust their respective effects. The LCD offers three crop positions and can turn off its backlight during HDMI play, restoring it when the menu opens. **Test Pattern** displays color bars, grayscale, and a grid. **Pocket Gray** adds a neutral DMG palette.
+
+**System → Skip Home Intro** opens the menu immediately. **Attract Mode** starts a separate `/Demo.gb` from SD after 30 seconds in the home menu. Press a button to return. The demo uses temporary cartridge RAM.
+
 All settings are stored in the SPI flash at 0x7FF000 when the menu closes.
 
 ## Photo gallery (1.9.2)

@@ -33,7 +33,10 @@ module video_out #(
     input       [2:0] dmg_pal,
     input             gbc_raw,
     input       [1:0] disp_mode,    // 0 sharp, 1 grid, 2 scanlines
-    input             scale4,
+    input             safe_area,
+    input             smaller,     // 2x at 480p, 4x at 720p
+    input       [1:0] grid_level,
+    input       [1:0] scan_level,
     input             menu_open,    // OSD visible
     input             osd_dim,      // dim the game behind the OSD (menu) or not (toast)
     input             dbg_on,       // debug status lines (top / bottom border)
@@ -41,9 +44,9 @@ module video_out #(
 );
 
 // ------------------------------------------------------------ settings sync
-reg [10:0] set_s1, set_s2;
+reg [15:0] set_s1, set_s2;
 always @(posedge clk) begin
-    set_s1 <= {osd_dim, isGBC, dmg_pal, gbc_raw, disp_mode, scale4, menu_open, dbg_on};
+    set_s1 <= {safe_area, grid_level, scan_level, osd_dim, isGBC, dmg_pal, gbc_raw, disp_mode, smaller, menu_open, dbg_on};
     set_s2 <= set_s1;
 end
 wire       s_dim   = set_s2[10];
@@ -51,17 +54,17 @@ wire       s_gbc   = set_s2[9];
 wire [2:0] s_pal   = set_s2[8:6];
 wire       s_raw   = set_s2[5];
 wire [1:0] s_disp  = set_s2[4:3];
-wire       s_x4    = set_s2[2];
+wire       s_small = set_s2[2];
 wire       s_menu  = set_s2[1];
 wire       s_dbg   = set_s2[0];
 
 // ------------------------------------------------------------ geometry
 localparam LAT = 6;                       // pipeline depth from position to rgb
-wire [10:0] gx0   = P480 ? 11'd120 : s_x4 ? 11'd320 : 11'd240;
-wire  [9:0] gy0   = P480 ? 10'd24  : s_x4 ? 10'd72  : 10'd0;
-wire  [2:0] smax  = P480 ? 3'd2    : s_x4 ? 3'd3 : 3'd4;   // scale - 1
-wire [10:0] gw    = P480 ? 11'd480 : s_x4 ? 11'd640 : 11'd800;
-wire  [9:0] gh    = P480 ? 10'd432 : s_x4 ? 10'd576 : 10'd720;
+wire [10:0] gx0 = P480 ? (s_small ? 11'd200 : 11'd120) : (s_small ? 11'd320 : 11'd240);
+wire  [9:0] gy0 = P480 ? (s_small ? 10'd96 : 10'd24) : (s_small ? 10'd72 : 10'd0);
+wire  [2:0] smax = P480 ? (s_small ? 3'd1 : 3'd2) : (s_small ? 3'd3 : 3'd4);
+wire [10:0] gw = P480 ? (s_small ? 11'd320 : 11'd480) : (s_small ? 11'd640 : 11'd800);
+wire  [9:0] gh = P480 ? (s_small ? 10'd288 : 10'd432) : (s_small ? 10'd576 : 10'd720);
 
 // horizontal events in the blanking interval, last line of the frame
 localparam [10:0] H_ROW  = P480 ? 11'd730 : 11'd1290;
@@ -70,12 +73,18 @@ localparam [10:0] H_LINE = P480 ? 11'd850 : 11'd1640;
 localparam  [9:0] V_LAST = P480 ? 10'd524 : 10'd749;
 
 // OSD: 42 x 24 cells of 16 x 20 px (font 2x, 2 px padding above and below)
-localparam [10:0] OSD_X0 = P480 ? 11'd24 : 11'd304, OSD_W = 11'd672;
-localparam  [9:0] OSD_Y0 = P480 ? 10'd0  : 10'd120, OSD_H = 10'd480;
+wire safe = set_s2[15];
+wire [10:0] osd_x0 = P480 ? (safe ? 11'd45 : 11'd24) : (safe ? 11'd325 : 11'd304);
+wire [10:0] osd_w = safe ? 11'd630 : 11'd672;
+wire [9:0] osd_y0 = P480 ? (safe ? 10'd24 : 10'd0) : (safe ? 10'd144 : 10'd120);
+wire [9:0] osd_h = safe ? 10'd432 : 10'd480;
+wire [4:0] osd_last_y = safe ? 5'd17 : 5'd19;
+wire [3:0] osd_last_x = safe ? 4'd14 : 4'd15;
 
-// debug lines: 42 characters of 16 px (font 2x) in the top and bottom border
-localparam [10:0] DBG_X0 = 11'd24, DBG_W = 11'd672;
-localparam  [9:0] DBG_Y0 = P480 ? 10'd4 : 10'd8, DBG_Y1 = P480 ? 10'd460 : 10'd696;
+// Keep the diagnostic text in the same safe region. Drop a duplicate pixel
+// from each glyph horizontally and eliminate vertical padding in the menu.
+wire [9:0] dbg_y0 = P480 ? (safe ? 10'd24 : 10'd4) : (safe ? 10'd32 : 10'd8);
+wire [9:0] dbg_y1 = P480 ? (safe ? 10'd440 : 10'd460) : (safe ? 10'd672 : 10'd696);
 
 // position being computed this cycle
 wire [10:0] X = cx + LAT;
@@ -124,16 +133,16 @@ always @(posedge clk) begin
         gb_row  <= nrow;
         sub_y   <= nsub;
         row_vis <= (Yn >= gy0) && (Yn < gy0 + gh);
-        if (Yn == OSD_Y0) begin
+        if (Yn == osd_y0) begin
             osd_rbase <= 0; osd_suby <= 0;
-        end else if (osd_suby == 5'd19) begin
+        end else if (osd_suby == osd_last_y) begin
             osd_rbase <= osd_rbase + 10'd42; osd_suby <= 0;
         end else
             osd_suby <= osd_suby + 1'd1;
-        osd_rvis <= (Yn >= OSD_Y0) && (Yn < OSD_Y0 + OSD_H);
-        dbg_rvis <= ((Yn >= DBG_Y0) && (Yn < DBG_Y0 + 10'd16)) || ((Yn >= DBG_Y1) && (Yn < DBG_Y1 + 10'd16));
-        dbg_line <= (Yn >= DBG_Y1);
-        dbg_fy   <= (Yn >= DBG_Y1) ? Yn[3:1] - DBG_Y1[3:1] : Yn[3:1] - DBG_Y0[3:1];
+        osd_rvis <= (Yn >= osd_y0) && (Yn < osd_y0 + osd_h);
+        dbg_rvis <= ((Yn >= dbg_y0) && (Yn < dbg_y0 + 10'd16)) || ((Yn >= dbg_y1) && (Yn < dbg_y1 + 10'd16));
+        dbg_line <= (Yn >= dbg_y1);
+        dbg_fy   <= (Yn >= dbg_y1) ? Yn[3:1] - dbg_y1[3:1] : Yn[3:1] - dbg_y0[3:1];
     end
 end
 
@@ -144,10 +153,7 @@ reg       col_vis;
 reg [5:0] osd_col;
 reg [3:0] osd_subx;
 reg       osd_cvis;
-reg       dbg_cvis;
-reg [5:0] dbg_col;
-reg [2:0] dbg_fx;
-wire [10:0] dbg_dx = X - DBG_X0;
+
 
 always @(posedge clk) begin
     if (X == gx0) begin
@@ -157,15 +163,12 @@ always @(posedge clk) begin
         if (sub_x == smax) begin sub_x <= 0; gb_col <= gb_col + 1'd1; end
         else sub_x <= sub_x + 1'd1;
     end
-    dbg_cvis <= (X >= DBG_X0) && (X < DBG_X0 + DBG_W);
-    dbg_col  <= dbg_dx[9:4];
-    dbg_fx   <= dbg_dx[3:1];
-    if (X == OSD_X0) begin
+    if (X == osd_x0) begin
         osd_col <= 0; osd_subx <= 0; osd_cvis <= 1;
     end else begin
-        if (X == OSD_X0 + OSD_W) osd_cvis <= 0;
-        if (osd_subx == 4'd15) osd_col <= osd_col + 1'd1;
-        osd_subx <= osd_subx + 1'd1;
+        if (X == osd_x0 + osd_w) osd_cvis <= 0;
+        if (osd_subx == osd_last_x) begin osd_col <= osd_col + 1'd1; osd_subx <= 0; end
+        else osd_subx <= osd_subx + 1'd1;
     end
 end
 
@@ -179,16 +182,16 @@ always @(posedge clk) begin
     vis2     <= col_vis & row_vis;
     edge2    <= (sub_x == smax) | (sub_y == smax);
     scan2    <= (sub_y == smax);
-    txt_addr <= {1'b1, 1'b0, dbg_line, dbg_col};
+    txt_addr <= {1'b1, 1'b0, dbg_line, osd_col};
     osd_addr <= osd_rbase + osd_col;
     if (osd_cvis & osd_rvis & s_menu) begin
         osd2 <= 1; src2 <= 1;
         fx2  <= osd_subx[3:1];
-        pad2 <= (osd_suby < 5'd2) || (osd_suby >= 5'd18);
-        fy2  <= (osd_suby < 5'd2) ? 3'd0 : (osd_suby >= 5'd18) ? 3'd7 : osd_suby[3:1] - 3'd1;
+        pad2 <= (osd_suby < 5'd2) || (osd_suby >= osd_last_y - 1'b1);
+        fy2  <= (osd_suby < 5'd2) ? 3'd0 : (osd_suby >= osd_last_y - 1'b1) ? 3'd7 : osd_suby[3:1] - 3'd1;
     end else begin
-        osd2 <= dbg_cvis & dbg_rvis & s_dbg & ~s_menu; src2 <= 0;
-        fx2  <= dbg_fx;
+        osd2 <= osd_cvis & dbg_rvis & s_dbg & ~s_menu; src2 <= 0;
+        fx2  <= osd_subx[3:1];
         fy2  <= dbg_fy;
         pad2 <= 0;
     end
@@ -288,8 +291,8 @@ reg [23:0] g5c;
 always @* begin
     if (!vis4) g5c = BORDER;
     else case (s_disp)
-        2'd1:    g5c = edge4 ? scale34(game4) : game4;
-        2'd2:    g5c = scan4 ? half(game4) : game4;
+        2'd1:    g5c = !edge4 ? game4 : set_s2[14:13] == 1 ? half(game4) : scale34(game4);
+        2'd2:    g5c = !scan4 ? game4 : set_s2[12:11] == 1 ? scale34(game4) : half(game4);
         default: g5c = game4;
     endcase
 end
