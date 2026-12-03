@@ -33,6 +33,8 @@ The scripts look for OSS CAD Suite in `build/toolchain/oss-cad-suite`, `~/oss-ca
    build/serial-venv/bin/python tools/remote.py
    ```
 
+The checked-in CPU and APU netlists are enough for a normal build. To regenerate them on macOS, point `GHDL` at a working GHDL executable, for example `GHDL=/path/to/ghdl/bin/ghdl bash tools/gen_vhdl.sh`. The standalone GHDL 6.1.0 macOS build works if the OSS CAD Suite copy fails to start with a duplicate `LC_RPATH` error.
+
 The Tang Nano exposes two FTDI interfaces. The remote selects the second `/dev/cu.usbserial-…` port, the one whose name ends in `1` on the tested board. Use `--port` to choose another. JTAG and serial use separate interfaces.
 
 In Open Pocket Studio, open **Install → This checkout → Select checkout**, then **Build FPGA bitstream**. **IDE → Build** builds the menu firmware. **Try the bitstream until power off** loads SRAM, and **Update everything** installs both artifacts. The app searches `/opt/homebrew/bin` and `/usr/local/bin` for tools when started from Finder. For an HDMI capture card, install FFmpeg and allow camera access for the app running FFmpeg when macOS prompts. Use `--device INDEX` with `tools/record.py` or the third argument of `grab.sh` to select an AVFoundation video input.
