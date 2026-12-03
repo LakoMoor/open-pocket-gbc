@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import struct
 import subprocess
 import sys
@@ -21,8 +22,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO = 'LakoMoor/open-pocket-gbc'
-TOOLS = Path(os.environ.get('TOOLS', 'E:/tools/oss-cad-suite'))
-BASH = Path(os.environ.get('GIT_BASH', 'C:/Program Files/Git/bin/bash.exe'))
+BASH = os.environ.get('GIT_BASH', 'C:/Program Files/Git/bin/bash.exe' if os.name == 'nt' else 'bash')
 CREATE = {'creationflags': subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {}
 
 
@@ -60,7 +60,19 @@ class Worker:
         # Do not inherit experimental feature defines from an interactive shell.
         for key in ('DEFS', 'OUT_DIR', 'SEEDS', 'NEXTPNR_EXTRA', 'PNR_OPTS', 'PACK_EXTRA'):
             self.env.pop(key, None)
-        self.env['PATH'] = str(TOOLS / 'bin') + os.pathsep + str(TOOLS / 'lib') + os.pathsep + self.env['PATH']
+        tools = self.env.get('TOOLS')
+        if not tools:
+            locations = [ROOT / 'build/toolchain/oss-cad-suite', Path.home() / 'oss-cad-suite',
+                         Path('/opt/oss-cad-suite'), Path('E:/tools/oss-cad-suite')]
+            tools = next((str(path) for path in locations if (path / 'bin').is_dir()), None)
+        if tools:
+            root = Path(tools).resolve()
+            self.env['TOOLS'] = str(root)
+            self.env['PATH'] = os.pathsep.join([str(root / 'bin'), str(root / 'lib'), self.env['PATH']])
+        if not self.env.get('RVGCC') and not shutil.which('riscv-none-elf-gcc', path=self.env['PATH']):
+            compiler = next(iter(sorted((ROOT / 'build/toolchain').glob('xpack-riscv-none-elf-gcc-*/bin'))), None)
+            if compiler is not None:
+                self.env['RVGCC'] = str(compiler.parent)
         self.state = {'version': version, 'pid': os.getpid(), 'phase': 'starting'}
 
     def update(self, phase, **extra):
@@ -84,14 +96,18 @@ class Worker:
             return subprocess.check_output(args, cwd=cwd, env=self.env, text=True, encoding='utf-8', errors='replace', timeout=timeout, **CREATE).strip()
         with (self.base / log).open('a', encoding='utf-8') as out:
             out.write('\n$ ' + ' '.join(map(str, args)) + '\n'); out.flush()
-            proc = subprocess.Popen(args, cwd=cwd, env=self.env, stdout=out, stderr=subprocess.STDOUT, **CREATE)
+            proc = subprocess.Popen(args, cwd=cwd, env=self.env, stdout=out, stderr=subprocess.STDOUT,
+                                    start_new_session=os.name != 'nt', **CREATE)
             try:
                 result = proc.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
                 if os.name == 'nt':
                     subprocess.run(['taskkill', '/PID', str(proc.pid), '/T', '/F'], stdout=out, stderr=out, **CREATE)
                 else:
-                    proc.kill()
+                    try:
+                        os.killpg(proc.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
                 proc.wait()
                 raise RuntimeError('Command timed out: ' + str(args[0]))
             if result:
@@ -153,7 +169,9 @@ class Worker:
                 if not synth.exists():
                     raise
         cst = 'rtl/board/tangnano20k.cst'
-        sdc = 'rtl/board/clocks_min.sdc' if minimal else 'rtl/board/clocks.sdc'
+        sdc = 'rtl/board/clocks_min.sdc' if minimal else 'rtl/board/clocks480.sdc'
+        if not (self.source / sdc).is_file():
+            sdc = 'rtl/board/clocks.sdc'  # snapshots from before the 480p-specific constraints
         seeds = [21, 42, 7, 1, 3, 99, 1234, 5, 13, 77, 256, 8]
         profiles = [(['--placer-heap-cell-placement-timeout', '4096'], 'heap'),
                     (['--placer-heap-cell-placement-timeout', '4096', '--placer-heap-no-ctrl-set'], 'heap-no-ctrl'),
