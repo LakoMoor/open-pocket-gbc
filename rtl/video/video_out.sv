@@ -31,6 +31,7 @@ module video_out #(
     // settings (quasi static, from clk_sys domain)
     input             isGBC,
     input       [2:0] dmg_pal,
+    input      [59:0] custom_palette,
     input             gbc_raw,
     input       [1:0] disp_mode,    // 0 sharp, 1 grid, 2 scanlines
     input             safe_area,
@@ -234,7 +235,13 @@ end
 
 // stage 4: colour
 wire [23:0] game_rgb;
-gb_color u_color (.pix(pix3), .gbc(s_gbc), .pal(s_pal), .raw(s_raw), .rgb(game_rgb));
+`ifdef CUSTOM_DMG_PALETTE
+reg [59:0] pal_s1, pal_s2;
+always @(posedge clk) begin pal_s1 <= custom_palette; pal_s2 <= pal_s1; end
+`else
+wire [59:0] pal_s2 = 60'd0;
+`endif
+gb_color u_color (.pix(pix3), .gbc(s_gbc), .pal(s_pal), .custom_palette(pal_s2), .raw(s_raw), .rgb(game_rgb));
 
 reg vis4, osd4, edge4, scan4, fbit4;
 reg [7:0] attr4;

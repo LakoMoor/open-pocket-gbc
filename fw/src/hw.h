@@ -77,6 +77,8 @@
 #define C_FAST_BOOT (1u << 22)  // SameBoy boot ROM fast-boot request
 #define C_SLOW      (1u << 21)  // half speed (REG_ID bit 5)
 #define C_IMAGE     (1u << 20)  // CPU picture stream to LCD; framebuffer shown as raw GBC RGB on HDMI
+#define REG_PAL01   IO(0x7C)    // custom DMG shades 0 and 1, each RGB555 (REG_ID bit 7)
+#define REG_PAL23   IO(0x80)    // custom DMG shades 2 and 3
 #define REG_IMAGE   IO(0x78)    // write [14:0] RGB555 pixel, [15] first pixel in 160x144 frame
 
 // SDRAM layout (byte addresses, the CPU sees SDRAM at 0)

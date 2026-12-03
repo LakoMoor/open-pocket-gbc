@@ -26,6 +26,7 @@ module lcd_st7735 #(
     // settings (clk domain)
     input             isGBC,
     input       [2:0] dmg_pal,
+    input      [59:0] custom_palette,
     input             gbc_raw,
     input             crop,
     input       [1:0] crop_pos,    // center, top, bottom
@@ -61,7 +62,7 @@ wire [4:0] chg = px_first ? 5'd0 : hg;
 wire [4:0] cvg = px_first ? 5'd0 : vg;
 
 wire [23:0] px_rgb;
-gb_color u_color (.pix(px_data), .gbc(isGBC), .pal(dmg_pal), .raw(gbc_raw), .rgb(px_rgb));
+gb_color u_color (.pix(px_data), .gbc(isGBC), .pal(dmg_pal), .custom_palette(custom_palette), .raw(gbc_raw), .rgb(px_rgb));
 
 // stage 1: colour, position
 reg        s1_v;

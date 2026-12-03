@@ -161,6 +161,7 @@ wire [11:0] pad_uart;
 wire        uart_menu, uart_reset, uart_seen;
 wire  [7:0] uart_byte;
 wire [31:0] ctrl, cfg;
+wire [59:0] custom_palette;
 wire image_we, image_first;
 wire [14:0] image_pixel;
 wire image_mode = ctrl[20];
@@ -226,7 +227,7 @@ iosys #(.CLK_HZ(33_750_000)) u_io (
     .inputs({uart_reset, uart_menu, s2_s[1], s1_s[1], pad_arm}),
     .frame_tick(lcd_vs_rise), .stat_gbc(isGBC), .stat_2x(speed), .stat_buf(fb_newest), .stat_apu(audio_channels),
     .uart_seen(uart_seen), .uart_byte(uart_byte), .aud_smp(aud_smp), .aud_mono8(aud_mono8), .uart_div(uart_div), .gpio_in({chg, led[1], led[0]}), .gpio_out(gpio_out), .cram_wr(cram_wr & ~gb_reset),
-    .ctrl(ctrl), .cfg(cfg), .beep(beep),
+    .ctrl(ctrl), .cfg(cfg), .custom_palette(custom_palette), .beep(beep),
     .ioctl_wr(ioctl_wr), .ioctl_addr(ioctl_addr), .ioctl_dout(ioctl_dout),
     .osd_we(osd_we), .osd_addr(osd_waddr), .osd_data(osd_wdata),
     .txt_we(txt_we), .txt_addr(txt_waddr), .txt_data(txt_wdata),
@@ -457,7 +458,7 @@ wire lcd_bl_core;
 lcd_st7735 #(.CLK_HZ(33_750_000)) u_lcd (
     .clk(clk_sys), .reset(sys_rst | lcd_off),
     .px_we(image_mode ? image_we : px_we), .px_first(image_mode ? image_first : px_first), .px_data(image_mode ? image_pixel : px_data),
-    .isGBC(image_mode | isGBC), .dmg_pal(dmg_pal), .gbc_raw(image_mode | gbc_raw), .crop(lcd_crop), .crop_pos(image_mode ? 2'd0 : cfg[28:27]), .menu_open(menu_open & menu_dim), .dbg_on(image_mode ? 1'b0 : dbg_on), .slow(lcd_slow),
+    .isGBC(image_mode | isGBC), .dmg_pal(dmg_pal), .custom_palette(custom_palette), .gbc_raw(image_mode | gbc_raw), .crop(lcd_crop), .crop_pos(image_mode ? 2'd0 : cfg[28:27]), .menu_open(menu_open & menu_dim), .dbg_on(image_mode ? 1'b0 : dbg_on), .slow(lcd_slow),
     .txt_addr(lcd_txt_a), .txt_q(lcd_txt_q),
     .lcd_scl(lcd_scl), .lcd_sda(lcd_sda), .lcd_cs(lcd_cs), .lcd_dc(lcd_dc),
     .lcd_rst(lcd_rst), .lcd_bl(lcd_bl_core)
@@ -650,7 +651,7 @@ video_out #(.P480(P480)) u_video (
     .line_req_tgl(line_req_tgl), .line_req_no(line_req_no), .vs_tgl(vs_tgl),
     .lb_addr(lb_raddr), .lb_q(lb_q),
     .txt_addr(txt_raddr), .txt_q(txt_q[7:0]),
-    .isGBC(image_mode | isGBC), .dmg_pal(dmg_pal), .gbc_raw(image_mode | gbc_raw), .disp_mode(image_mode ? 2'd0 : disp_mode),
+    .isGBC(image_mode | isGBC), .dmg_pal(dmg_pal), .custom_palette(custom_palette), .gbc_raw(image_mode | gbc_raw), .disp_mode(image_mode ? 2'd0 : disp_mode),
     .osd_addr(osd_raddr), .osd_q(osd_q),
     .safe_area(cfg[31]), .smaller(cfg[22]), .grid_level(cfg[24:23]), .scan_level(cfg[26:25]),
     .menu_open(menu_open), .osd_dim(menu_dim), .dbg_on(dbg_on),

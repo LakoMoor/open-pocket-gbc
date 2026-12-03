@@ -71,6 +71,7 @@ module iosys #(
 
     output reg [31:0] ctrl,
     output reg [31:0] cfg,
+    output     [59:0] custom_palette,
     output reg [31:0] beep,         // menu sound: [11:0] half period in 4 us steps, [27:16] length in ms
 
     output reg        ioctl_wr,
@@ -187,12 +188,20 @@ assign se_req = 1'b0; assign se_we = 1'b0; assign se_addr = 21'd0; assign se_wda
 assign se_busy = 1'b0; assign se_tx_valid = 1'b0; assign se_tx_byte = 8'd0;
 localparam IO_ENGINE = 16'h0000;
 `endif
+`ifdef CUSTOM_DMG_PALETTE
+localparam IO_PALETTE = 16'h0080;
+reg [59:0] palette;
+assign custom_palette = palette;
+`else
+localparam IO_PALETTE = 16'h0000;
+assign custom_palette = 60'd0;
+`endif
 // REG_ID [15:0]: bit 0 base, bit 1 stream engine, bit 2 USB audio, bit 3 MINIMAL (no HDMI, link,
 // LEDs, cartridge port or USB audio)
 `ifdef MINIMAL
-localparam IO_VERSION = 16'h0079 | IO_ENGINE; // bit 4: image stream, bit 5: AV controls, bit 6: APU status
+localparam IO_VERSION = 16'h0079 | IO_ENGINE | IO_PALETTE; // bit 4: image stream, bit 5: AV controls, bit 6: APU status
 `else
-localparam IO_VERSION = 16'h0075 | IO_ENGINE;
+localparam IO_VERSION = 16'h0075 | IO_ENGINE | IO_PALETTE;
 `endif
 
 // ------------------------------------------------------------ USB audio
@@ -400,6 +409,10 @@ always @(posedge clk) begin
                 end
             end
             6'h1E: begin image_we <= 1; image_first <= mem_wdata[15]; image_pixel <= mem_wdata[14:0]; end
+`ifdef CUSTOM_DMG_PALETTE
+            6'h1F: palette[29:0] <= mem_wdata[29:0];
+            6'h20: palette[59:30] <= mem_wdata[29:0];
+`endif
             6'h19: gpio_out <= mem_wdata[2:0];
             6'h1A: uart_div <= mem_wdata[11:0];
 `ifdef SCR_ENGINE
@@ -431,6 +444,9 @@ always @(posedge clk) begin
     if (reset) begin
         ctrl   <= 32'h0000_0001;          // core held in reset until a game is loaded
         cfg    <= 32'h0000_0000;
+`ifdef CUSTOM_DMG_PALETTE
+        palette <= 0;
+`endif
         u_n    <= 0; u_sh <= 10'h3FF;
         uart_div <= UDIV[11:0]; rx_new <= 0;
 `ifdef SCR_ENGINE

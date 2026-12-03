@@ -84,6 +84,12 @@ Library → **Sort Games** selects title, storage order, or most recently played
 
 The matching bitstream adds **Game Speed** (normal, 2× and 0.5×), **Fast Boot ROM**, **Channel Mix** (stereo, narrow and mono), and an HDMI left/right test. The debug overlay shows the four active APU channels on builds with `DEBUG_OVERLAY`. On Display, **HDMI Scale** selects 3× or 2× at 480p and 5× or 4× at 720p. **TV Safe Area** moves menu text inward. **Grid Strength** and **Scanline Strength** adjust their respective effects. The LCD offers three crop positions and can turn off its backlight during HDMI play, restoring it when the menu opens. **Test Pattern** displays color bars, grayscale, and a grid. **Pocket Gray** adds a neutral DMG palette.
 
+To use custom DMG colors, build the bitstream with `DEFS="-D CUSTOM_DMG_PALETTE"`, create the palette below, and copy it to the root of the SD card. In Display, choose **Reload SD Palette**, then **DMG Palette → Custom (SD)**. Colors are listed from lightest to darkest. A missing file uses the Pocket palette.
+
+```sh
+python3 tools/make_palette.py Palette.opal F0F2DB A9B68A 52604B 1C2421
+```
+
 **System → Skip Home Intro** opens the menu immediately. **Attract Mode** starts a separate `/Demo.gb` from SD after 30 seconds in the home menu. Press a button to return. The demo uses temporary cartridge RAM.
 
 All settings are stored in the SPI flash at 0x7FF000 when the menu closes.

@@ -109,12 +109,24 @@ static int hdmi_is_off(void) { return set.hdmi_off || (REG_ID & 8); }   // 8: MI
 
 static int av_controls(void) { return (REG_ID & 32) != 0; }
 
+static uint32_t custom_rgb[4];
+static int custom_palette_ready;
+static uint8_t custom_palette_version;
+
+static int palette_count(void) {
+    return REG_ID & 128 ? 7 : av_controls() ? 6 : 5;
+}
+
+static int active_palette(void) {
+    return set.dmg_pal == 6 && !custom_palette_ready ? 2 : set.dmg_pal;
+}
+
 static void apply_settings(void) {
     int minimal = (REG_ID & 8) != 0;   // MINIMAL bitstream: no HDMI, the LCD is the screen (settings kept)
     uint32_t duty = bri_duty[set.lcd_bri & 3];
     if (lcd_dimmed) duty = 1;
     if (set.lcd_hdmi_sleep && av_controls() && !hdmi_is_off() && !menu_active) duty = 0;
-    uint32_t cfg = (set.disp_mode & 3) | ((set.dmg_pal & 7) << 2) | ((set.gbc_raw & 1) << 5) |
+    uint32_t cfg = (set.disp_mode & 3) | ((uint32_t)active_palette() << 2) | ((set.gbc_raw & 1) << 5) |
               ((set.lcd_crop & 1) << 6) | ((uint32_t)(set.dbg_on & 1) << 7) |
               (duty << 8) | ((uint32_t)(set.volume & 7) << 12) |
               ((uint32_t)(set.swap_ab & 1) << 15) | ((uint32_t)(set.speaker & 1) << 16) |
@@ -136,12 +148,43 @@ static void apply_settings(void) {
 static FATFS fs;
 static int   sd_mounted;
 
+static uint16_t rgb15(uint32_t rgb);
+
+// Pocket palette files contain a signature and four RGB triplets, light to dark.
+static void custom_palette_load(void) {
+    custom_palette_ready = 0;
+    if (sd_mounted && palette_count() == 7) {
+        FIL file;
+        if (f_open(&file, "/Palette.opal", FA_READ) == FR_OK) {
+            uint8_t bytes[16];
+            UINT count;
+            if (f_size(&file) == sizeof bytes && f_read(&file, bytes, sizeof bytes, &count) == FR_OK &&
+                count == sizeof bytes && !memcmp(bytes, "OPPL", 4)) {
+                uint32_t colors[4];
+                for (int i = 0; i < 4; i++) {
+                    const uint8_t *rgb = bytes + 4 + 3*i;
+                    int r = rgb[0] >> 3, g = rgb[1] >> 3, b = rgb[2] >> 3;
+                    custom_rgb[i] = (uint32_t)(r << 19 | (r >> 2) << 16 | g << 11 | (g >> 2) << 8 | b << 3 | (b >> 2));
+                    colors[i] = rgb15(custom_rgb[i]);
+                }
+                REG_PAL01 = colors[0] | colors[1] << 15;
+                REG_PAL23 = colors[2] | colors[3] << 15;
+                custom_palette_ready = 1;
+                custom_palette_version++;
+            }
+            f_close(&file);
+        }
+    }
+    if (set.dmg_pal == 6) apply_settings();
+}
+
 static void sd_mount(void) {
     sd_mounted = 0;
-    if (sd_init() != 0) { logf("sd: no card\n"); return; }
+    if (sd_init() != 0) { logf("sd: no card\n"); custom_palette_load(); return; }
     FRESULT r = f_mount(&fs, "", 1);
     sd_mounted = (r == FR_OK);
     logf("sd: %u MB, mount %d\n", sd_sectors() / 2048, r);
+    custom_palette_load();
 }
 
 typedef struct { char name[24]; uint32_t ofs, size; } fl_entry_t;
@@ -680,8 +723,13 @@ static const uint32_t dmg_pals[6][4] = {
 #define TMP_BUF  0x740000u              // free SDRAM between the framebuffers and the firmware
 #define TMP_BUF2 0x760000u
 
+static uint32_t palette_color(int shade) {
+    int palette = active_palette();
+    return palette == 6 ? custom_rgb[shade] : dmg_pals[palette][shade];
+}
+
 static uint32_t pix_rgb(uint16_t p, int gbc) {
-    if (!gbc) return dmg_pals[set.dmg_pal < 6 ? set.dmg_pal : 0][p & 3];
+    if (!gbc) return palette_color(p & 3);
     uint32_t r5 = p & 31, g5 = (p >> 5) & 31, b5 = (p >> 10) & 31;
     if (set.gbc_raw) return (r5 << 19 | (r5 >> 2) << 16) | (g5 << 11 | (g5 >> 2) << 8) | (b5 << 3 | b5 >> 2);
     uint32_t r = (r5 * 26 + g5 * 4 + b5 * 2) >> 2, g = (g5 * 24 + b5 * 8) >> 2, b = (r5 * 6 + g5 * 4 + b5 * 22) >> 2;
@@ -1742,12 +1790,12 @@ static void scr_poll(void) {
     uint16_t fr = (uint16_t)(st >> 16);
     int raw = set.gbc_raw;
     if (ctrl & C_IMAGE) { gbc = 1; raw = 1; }
-    int mode = gbc | (raw ? 2 : 0) | (set.dmg_pal << 2);
+    int mode = gbc | (raw ? 2 : 0) | (active_palette() << 2) | (custom_palette_version << 5);
     if (mode != scr_mode) {
         scr_mode = mode;
         scr_hdr('P', 14);
         scr_put(gbc); scr_put(raw);
-        for (int i = 0; i < 4; i++) { uint32_t v = dmg_pals[set.dmg_pal < 6 ? set.dmg_pal : 0][i]; scr_put(v >> 16); scr_put(v >> 8); scr_put(v); }
+        for (int i = 0; i < 4; i++) { uint32_t v = palette_color(i); scr_put(v >> 16); scr_put(v >> 8); scr_put(v); }
     }
     int of = ((ctrl & C_OSD) ? 1 : 0) | ((ctrl & C_DIM) ? 2 : 0);
     if (of != scr_osd_flags || ((of & 1) && osd_version != scr_osd_ver)) {
@@ -1939,7 +1987,7 @@ enum {
     I_PG_RECENT, I_RECENT, I_SHOT, I_PG_CHEATS, I_CHEAT, I_CHEAT_ADD, I_CHEAT_TOGGLE, I_CHEAT_EDIT,
     I_CHEAT_DEL, I_COPY_FLASH, I_FL_PLAY, I_FL_DEL, I_PG_UPDATE, I_UPD_FW, I_UPD_FPGA, I_UPD_GO,
     I_PG_TOOLS, I_PRINTER, I_LASTPRINT, I_GALLERY, I_GDIR, I_GPHOTO, I_GUP, I_SOUND_TEST, I_DISPLAY_TEST,
-    I_FAVORITES, I_RECENT_PLAY, I_PIN, I_RANDOM
+    I_FAVORITES, I_RECENT_PLAY, I_PIN, I_RANDOM, I_PALETTE_LOAD
 };
 
 typedef struct {
@@ -1961,7 +2009,7 @@ static int page, cursor, scroll;
 static char page_title[48];
 
 static const char *const o_disp[]  = { "Original", "Pixel Grid", "Scanlines" };
-static const char *const o_pal[]   = { "Gray", "Green", "Pocket", "Light", "Amber", "Pocket Gray" };
+static const char *const o_pal[]   = { "Gray", "Green", "Pocket", "Light", "Amber", "Pocket Gray", "Custom (SD)" };
 static const char *const o_col[]   = { "Corrected", "Raw" };
 static const char *const o_onoff[] = { "On", "Off" };       // value 0 = on (hdmi_off, lcd_off)
 static const char *const o_offon[] = { "Off", "On" };
@@ -2366,7 +2414,7 @@ static void build_page(void) {
     case P_DISPLAY:
         strcpy(page_title, "Display");
         add_opt(G_DISPLAY, "Display Mode", "How each Game Boy pixel is drawn on HDMI. Pixel Grid imitates the LCD.", &set.disp_mode, 3, o_disp);
-        add_opt(G_STAR, "DMG Palette", "Colours for original Game Boy games.", &set.dmg_pal, av_controls() ? 6 : 5, o_pal);
+        add_opt(G_STAR, "DMG Palette", "Colours for original Game Boy games.", &set.dmg_pal, palette_count(), o_pal);
         add_opt(G_STAR, "GBC Colors", "Corrected imitates the GBC screen. Raw shows the colours as stored.", &set.gbc_raw, 2, o_col);
         add_opt(G_DISPLAY, "HDMI Output", "Off powers down the HDMI clock to save energy. Hold S1 for 1 s to toggle.", &set.hdmi_off, 2, o_onoff);
         add_opt(G_DISPLAY, "SPI LCD", "The 1.44 inch 128x128 screen. Off stops it and its backlight.", &set.lcd_off, 2, o_onoff);
@@ -2384,6 +2432,8 @@ static void build_page(void) {
             add_opt(G_DISPLAY, "LCD Crop Position", "Choose which vertical part of the game remains visible in Crop mode.", &set.crop_pos, 3, o_pos);
         }
         if (REG_ID & 16) add(I_DISPLAY_TEST, G_DISPLAY, "Test Pattern", "Color bars, grayscale and a grid on both displays.");
+        if (palette_count() == 7)
+            add(I_PALETTE_LOAD, G_STAR, "Reload SD Palette", "Read Palette.opal from the card root.");
         break;
     case P_AUDIO:
         strcpy(page_title, "Audio");
@@ -3424,6 +3474,12 @@ static int activate(item_t *it, int dir) {
         break;
     }
     case I_DISPLAY_TEST: display_test(); break;
+    case I_PALETTE_LOAD:
+        if (sd_mounted) custom_palette_load(); else sd_mount();
+        message_screen(custom_palette_ready ? "Palette loaded" : "Palette unavailable", "/Palette.opal");
+        wait_ms(1000);
+        osd_invalidate();
+        break;
     case I_PG_CONTROLS: go(P_CONTROLS, 0); break;
     case I_PG_SYSTEM: go(P_SYSTEM, 0); break;
     case I_PG_INFO: go(P_INFO, 0); break;
@@ -3956,7 +4012,7 @@ int main(void) {
         if (set.theme >= 8) set.theme = 1;
         if (set.home_scene > 3) set.home_scene = 0;
         if (set.vprinter > 1) set.vprinter = 0;
-        if (set.dmg_pal >= (av_controls() ? 6 : 5)) set.dmg_pal = 2;
+        if (set.dmg_pal >= palette_count()) set.dmg_pal = 2;
         if (set.stereo >= 3) set.stereo = 0;
         if (set.hdmi_scale > 1) set.hdmi_scale = 0;
         if (set.grid_level > 1) set.grid_level = 0;
