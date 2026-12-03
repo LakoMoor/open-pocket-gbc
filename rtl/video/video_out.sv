@@ -28,6 +28,10 @@ module video_out #(
     output reg  [9:0] osd_addr,
     input      [15:0] osd_q,
 
+    // Shared glyph ROM, synchronous read on the pixel clock.
+    output      [9:0] font_addr,
+    input       [7:0] font_q,
+
     // settings (quasi static, from clk_sys domain)
     input             isGBC,
     input       [2:0] dmg_pal,
@@ -218,9 +222,8 @@ reg vis3, osd3, edge3, scan3;
 reg [7:0] attr3;
 reg [14:0] pix3;
 reg [2:0] fx3;
-reg [7:0] font_q;
-reg [7:0] font_rom [0:1023];
-initial $readmemh("rtl/video/font8x8.hex", font_rom);
+reg blank_font3;
+assign font_addr = {src2d ? osd_q[6:0] : txt_q[6:0], fy2d};
 always @(posedge clk) begin
     pix3   <= sel_hi2d ? lb_q[30:16] : lb_q[14:0];
     vis3   <= vis2d;
@@ -229,8 +232,7 @@ always @(posedge clk) begin
     scan3  <= scan2d;
     attr3  <= src2d ? osd_q[15:8] : 8'h07;
     fx3    <= fx2d;
-    if (src2d && pad2d && !osd_q[7]) font_q <= 8'h00;
-    else font_q <= font_rom[{src2d ? osd_q[6:0] : txt_q[6:0], fy2d}];
+    blank_font3 <= src2d && pad2d && !osd_q[7];
 end
 
 // stage 4: colour
@@ -252,7 +254,7 @@ always @(posedge clk) begin
     edge4 <= edge3;
     scan4 <= scan3;
     attr4 <= attr3;
-    fbit4 <= font_q[3'd7 - fx3];
+    fbit4 <= !blank_font3 && font_q[3'd7 - fx3];
     game4 <= game_rgb;
 end
 

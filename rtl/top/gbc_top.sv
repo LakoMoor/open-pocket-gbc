@@ -451,6 +451,17 @@ fb_writer #(.FB_BASE_W(FB_BASE_W)) u_fbw (
     .px_we(px_we), .px_first(px_first), .px_data(px_data)
 );
 
+// The two displays read the same glyphs on independent clocks. Infer one
+// dual-port block ROM for Full and one single-port ROM for Minimal.
+wire [9:0] lcd_font_addr, hdmi_font_addr;
+reg  [7:0] lcd_font_q, hdmi_font_q;
+(* ram_style = "block" *) reg [7:0] font_rom [0:1023];
+initial $readmemh("rtl/video/font8x8.hex", font_rom);
+always @(posedge clk_sys) lcd_font_q <= font_rom[lcd_font_addr];
+`ifndef MINIMAL
+always @(posedge clk_p) hdmi_font_q <= font_rom[hdmi_font_addr];
+`endif
+
 // ================================================================ SPI LCD
 wire [8:0] lcd_txt_a;
 reg [15:0] lcd_txt_q;
@@ -459,7 +470,7 @@ lcd_st7735 #(.CLK_HZ(33_750_000)) u_lcd (
     .clk(clk_sys), .reset(sys_rst | lcd_off),
     .px_we(image_mode ? image_we : px_we), .px_first(image_mode ? image_first : px_first), .px_data(image_mode ? image_pixel : px_data),
     .isGBC(image_mode | isGBC), .dmg_pal(dmg_pal), .custom_palette(custom_palette), .gbc_raw(image_mode | gbc_raw), .crop(lcd_crop), .crop_pos(image_mode ? 2'd0 : cfg[28:27]), .menu_open(menu_open & menu_dim), .dbg_on(image_mode ? 1'b0 : dbg_on), .slow(lcd_slow),
-    .txt_addr(lcd_txt_a), .txt_q(lcd_txt_q),
+    .txt_addr(lcd_txt_a), .txt_q(lcd_txt_q), .font_addr(lcd_font_addr), .font_q(lcd_font_q),
     .lcd_scl(lcd_scl), .lcd_sda(lcd_sda), .lcd_cs(lcd_cs), .lcd_dc(lcd_dc),
     .lcd_rst(lcd_rst), .lcd_bl(lcd_bl_core)
 );
@@ -652,7 +663,7 @@ video_out #(.P480(P480)) u_video (
     .lb_addr(lb_raddr), .lb_q(lb_q),
     .txt_addr(txt_raddr), .txt_q(txt_q[7:0]),
     .isGBC(image_mode | isGBC), .dmg_pal(dmg_pal), .custom_palette(custom_palette), .gbc_raw(image_mode | gbc_raw), .disp_mode(image_mode ? 2'd0 : disp_mode),
-    .osd_addr(osd_raddr), .osd_q(osd_q),
+    .osd_addr(osd_raddr), .osd_q(osd_q), .font_addr(hdmi_font_addr), .font_q(hdmi_font_q),
     .safe_area(cfg[31]), .smaller(cfg[22]), .grid_level(cfg[24:23]), .scan_level(cfg[26:25]),
     .menu_open(menu_open), .osd_dim(menu_dim), .dbg_on(dbg_on),
     .dbg(dbg)

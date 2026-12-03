@@ -38,6 +38,8 @@ module lcd_st7735 #(
     // one cycle latency; char bit 7 repeats the top / bottom glyph row into the padding
     output reg  [8:0] txt_addr,
     input      [15:0] txt_q,
+    output      [9:0] font_addr,
+    input       [7:0] font_q,
 
     output reg        lcd_scl,
     output            lcd_sda,
@@ -180,10 +182,6 @@ always @(posedge clk) begin
     end
 end
 
-// ================================================================ menu font
-reg [7:0] font_rom [0:1023];
-initial $readmemh("rtl/video/font8x8.hex", font_rom);
-
 // ================================================================ SPI shifter (mode 0, MSB first)
 reg        tx_busy;
 reg [15:0] sh;
@@ -271,7 +269,6 @@ wire [9:0] ie = init_rom(ii);
 reg [13:0] rd_a;
 reg  [8:0] q_hi;
 reg  [3:0] q_lo;
-reg  [7:0] fq;
 reg  [6:0] pr, pr_d, pr_dd;
 reg  [6:0] pc, pc_d, pc_dd;
 reg        inr, inr_d, inr_dd;
@@ -287,9 +284,9 @@ end
 always @(posedge clk) begin
     q_hi <= fb_hi[rd_a];
     q_lo <= fb_lo[rd_a];
-    fq   <= font_rom[{txt_q[6:0], fy_d}];
     fext <= txt_q[7];
 end
+assign font_addr = {txt_q[6:0], fy_d};
 
 reg  [8:0]  q_hi_d;
 reg  [3:0]  q_lo_d;
@@ -330,7 +327,7 @@ function automatic [15:0] pal565(input [3:0] i);
         default: pal565 = 16'h0000;
     endcase
 endfunction
-wire       fbit   = fq[3'd7 - pc_dd[2:0]] & (~tpad_dd | fext_d);
+wire       fbit   = font_q[3'd7 - pc_dd[2:0]] & (~tpad_dd | fext_d);
 reg        fext_d;
 wire [3:0] a_fg   = attr_d[3:0];
 wire [3:0] a_bg   = attr_d[7:4];
