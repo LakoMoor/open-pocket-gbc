@@ -16,7 +16,16 @@ require_file() {
   if [ ! -s "$1" ]; then printf 'Missing or empty file: %s\n' "$1" >&2; exit 1; fi
 }
 
-loader() { openFPGALoader -b tangnano20k "$@"; }
+if [ -n "${JTAG_FREQ:-}" ]; then
+  case "$JTAG_FREQ" in
+    *[!0-9]*) echo "JTAG_FREQ must be a positive number of Hz" >&2; exit 1 ;;
+  esac
+  if ! [ "$JTAG_FREQ" -gt 0 ]; then echo "JTAG_FREQ must be positive" >&2; exit 1; fi
+fi
+loader() {
+  if [ -n "${JTAG_FREQ:-}" ]; then set -- --freq "$JTAG_FREQ" "$@"; fi
+  openFPGALoader -b tangnano20k "$@"
+}
 
 case "${1:-sram}" in
   detect) loader --detect ;;
