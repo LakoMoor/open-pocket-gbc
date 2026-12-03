@@ -59,6 +59,7 @@ module iosys #(
     input             stat_gbc,
     input             stat_2x,
     input       [1:0] stat_buf,
+    input       [3:0] stat_apu,
     input             uart_seen,    // a byte came over the USB-UART (remote control)
     input       [7:0] uart_byte,    // ... and which one (for the screen stream handshake)
     input             aud_smp,      // 48 kHz strobe
@@ -189,9 +190,9 @@ localparam IO_ENGINE = 16'h0000;
 // REG_ID [15:0]: bit 0 base, bit 1 stream engine, bit 2 USB audio, bit 3 MINIMAL (no HDMI, link,
 // LEDs, cartridge port or USB audio)
 `ifdef MINIMAL
-localparam IO_VERSION = 16'h0039 | IO_ENGINE; // bit 4: CPU image stream for gallery / LCD
+localparam IO_VERSION = 16'h0079 | IO_ENGINE; // bit 4: image stream, bit 5: AV controls, bit 6: APU status
 `else
-localparam IO_VERSION = 16'h0035 | IO_ENGINE;
+localparam IO_VERSION = 16'h0075 | IO_ENGINE;
 `endif
 
 // ------------------------------------------------------------ USB audio
@@ -302,7 +303,7 @@ always @* begin
             6'h00: mem_rdata = {16'h4F47, IO_VERSION};             // "OG", version (2: stream engine)
             6'h01: mem_rdata = {16'd0, in_q};
             6'h02: mem_rdata = ms;
-            6'h03: mem_rdata = {frames, 10'd0, remote, stat_buf, dirty, stat_2x, stat_gbc};
+            6'h03: mem_rdata = {frames, 6'd0, stat_apu, remote, stat_buf, dirty, stat_2x, stat_gbc};
             6'h19: mem_rdata = {29'd0, gpio_in};
             6'h1A: mem_rdata = {20'd0, rx_new, 3'd0, rx_byte};
             6'h1B: mem_ready = ~se_own;

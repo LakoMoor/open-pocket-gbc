@@ -8,7 +8,7 @@
 #define REG_IN      IO(0x04)   // inputs, see K_*
 #define REG_MS      IO(0x08)   // milliseconds since start
 #define REG_STAT    IO(0x0C)   // [0] GBC mode [1] double speed [2] cart RAM written (clears) [4:3] newest framebuffer
-                               // [5] a byte came over the USB-UART (clears) [31:16] frames
+                               // [5] a byte came over the USB-UART (clears) [9:6] APU channels [31:16] frames
 #define SD_DATA     IO(0x10)   // write: send byte; read: last received byte
 #define SD_WORD     IO(0x14)   // read: receive 4 bytes (little endian)
 #define SD_CTRL     IO(0x18)   // [0] CS  [15:8] SCK half period - 1

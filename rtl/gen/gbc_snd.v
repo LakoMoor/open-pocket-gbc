@@ -4188,6 +4188,7 @@ module gbc_snd
    input  [7:0] s1_writedata,
    output [15:0] snd_left,
    output [15:0] snd_right,
+   output [3:0] channels_on,
    input  [63:0] SaveStateBus_Din,
    input  [9:0] SaveStateBus_Adr,
    input  SaveStateBus_wren,
@@ -6314,6 +6315,7 @@ module gbc_snd
   assign s1_readdata = n1251; //(module output)
   assign snd_left = n2500; //(module output)
   assign snd_right = n2488; //(module output)
+  assign channels_on = snd_enable ? {noi_playing, wav_playing, sq2_playing, sq1_playing} : 4'b0000;
   assign SaveStateBus_Dout = n34; //(module output)
   /*# E:/tangnano20k_gbc_native/rtl/gb/gbc_snd.vhd:55:12 */
   assign en_snd2 = n36; // (signal)

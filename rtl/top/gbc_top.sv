@@ -121,11 +121,16 @@ end
 
 // ================================================================ controller
 wire [7:0] ds_rx0, ds_rx1;
+`ifdef I2S_AUDIO
+assign ds_rx0 = 8'hFF;
+assign ds_rx1 = 8'hFF;
+`else
 dualshock_controller #(.FREQ(33_750_000)) u_ds2 (
     .clk(clk_sys), .I_RSTn(1'b1),
     .O_psCLK(ds_clk), .O_psSEL(ds_cs), .O_psTXD(ds_mosi), .I_psRXD(ds_miso),
     .O_RXD_1(ds_rx0), .O_RXD_2(ds_rx1), .O_RXD_3(), .O_RXD_4(), .O_RXD_5(), .O_RXD_6()
 );
+`endif
 // {R L X A RIGHT LEFT DOWN UP START SELECT Y B}, A = circle, B = cross, X = triangle, Y = square
 wire [11:0] pad = {~ds_rx1[3] | ~ds_rx1[1], ~ds_rx1[2] | ~ds_rx1[0],
                    ~ds_rx1[4], ~ds_rx1[5], ~ds_rx0[5], ~ds_rx0[7],
@@ -165,6 +170,7 @@ wire        bt_en = 1'b0;
 wire        bt_en = ctrl[19];       // ZS-040 / HC-05 Bluetooth serial module on the link pins: 42 RX, 56 TX
 `endif
 wire        aud_smp;                // 48 kHz strobe and the mono sample, for the USB stream
+wire  [3:0] audio_channels;
 wire  [7:0] aud_mono8;
 wire [11:0] uart_div;              // UART bit time, set by the firmware (fast for the screen stream)
 wire  [1:0] fb_newest;             // last complete framebuffer (iosys STAT, from fb_writer)
@@ -218,7 +224,7 @@ iosys #(.CLK_HZ(33_750_000)) u_io (
     .image_we(image_we), .image_first(image_first), .image_pixel(image_pixel),
     .link_sc(prn_sc_in), .link_si(prn_si_in), .prn_so(prn_so),
     .inputs({uart_reset, uart_menu, s2_s[1], s1_s[1], pad_arm}),
-    .frame_tick(lcd_vs_rise), .stat_gbc(isGBC), .stat_2x(speed), .stat_buf(fb_newest),
+    .frame_tick(lcd_vs_rise), .stat_gbc(isGBC), .stat_2x(speed), .stat_buf(fb_newest), .stat_apu(audio_channels),
     .uart_seen(uart_seen), .uart_byte(uart_byte), .aud_smp(aud_smp), .aud_mono8(aud_mono8), .uart_div(uart_div), .gpio_in({chg, led[1], led[0]}), .gpio_out(gpio_out), .cram_wr(cram_wr & ~gb_reset),
     .ctrl(ctrl), .cfg(cfg), .beep(beep),
     .ioctl_wr(ioctl_wr), .ioctl_addr(ioctl_addr), .ioctl_dout(ioctl_dout),
@@ -337,7 +343,7 @@ gb u_gb (
     .cgb_boot_download(1'b0), .dmg_boot_download(1'b0), .sgb_boot_download(1'b0),
     .ioctl_wr(1'b0), .ioctl_addr(25'd0), .ioctl_dout(16'd0),
     .boot_gba_en(1'b0), .fast_boot_en(ctrl[22]),
-    .audio_l(audio_l), .audio_r(audio_r), .audio_no_pops(1'b0),
+    .audio_l(audio_l), .audio_r(audio_r), .audio_channels(audio_channels), .audio_no_pops(1'b0),
     .megaduck(1'b0),
     .lcd_clkena(lcd_clkena), .lcd_data(lcd_data), .lcd_data_gb(lcd_data_gb),
     .lcd_mode(lcd_mode), .lcd_on(lcd_on), .lcd_vsync(lcd_vsync),
@@ -397,7 +403,7 @@ cart_top u_cart (
 `else
 assign sdram_rd = 1'b1;
 assign lcd_clkena = 0; assign lcd_on = 0; assign lcd_vsync = 0; assign lcd_data = 0; assign lcd_mode = 0;
-assign audio_l = 0; assign audio_r = 0; assign isGBC_game = 0; assign cram_wr = 0; assign is_cram_addr = 0; assign mbc_addr = 0; assign cram_addr = 0; assign cart_di = 0; assign cart_rd = 0;
+assign audio_l = 0; assign audio_r = 0; assign audio_channels = 0; assign isGBC_game = 0; assign cram_wr = 0; assign is_cram_addr = 0; assign mbc_addr = 0; assign cram_addr = 0; assign cart_di = 0; assign cart_rd = 0;
 `endif
 
 // ================================================================ SDRAM
@@ -509,7 +515,11 @@ assign link_so = bt_en ? uart_tx : prn_mode ? prn_so : core_link ? ser_dout : 1'
 // ================================================================ audio
 wire        clk_audio;
 wire [15:0] aud_gl, aud_gr;
+`ifdef I2S_AUDIO
+audio_out #(.LAST_TICK(10'd703)) u_audio (
+`else
 audio_out u_audio (
+`endif
     .clk(clk_sys), .ce(ce), .mute(gb_reset | paused),
     .in_l(audio_l), .in_r(audio_r), .stereo(cfg[21:20]), .volume(volume),
     .clk_audio(clk_audio), .out_l(aud_gl), .out_r(aud_gr), .smp(aud_smp), .mono8(aud_mono8)
@@ -540,6 +550,12 @@ wire [15:0] aud_l = cfg[30:29] == 0 ? aud_gl + bp_s :
                     cfg[30:29] == 1 ? bp_s : 16'd0;
 wire [15:0] aud_r = cfg[30:29] == 0 ? aud_gr + bp_s :
                     cfg[30:29] == 2 ? bp_s : 16'd0;
+`ifdef I2S_AUDIO
+audio_i2s u_i2s (
+    .clk(clk_sys), .reset(sys_rst), .left(aud_l), .right(aud_r),
+    .bclk(ds_clk), .ws(ds_cs), .data(ds_mosi)
+);
+`endif
 // speaker: the Game Boy channels are unipolar, so the mix carries a large DC level.
 // Remove it (one-pole high-pass, ~7 Hz), boost x1..x8 with saturation, then a
 // first-order sigma-delta at clk_sys. Pins idle low when off.

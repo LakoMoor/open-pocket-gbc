@@ -44,6 +44,7 @@ module gbc_snd
    input  [7:0] s1_writedata,
    output [15:0] snd_left,
    output [15:0] snd_right,
+   output [3:0] channels_on,
    input  [63:0] SaveStateBus_Din,
    input  [9:0] SaveStateBus_Adr,
    input  SaveStateBus_wren,

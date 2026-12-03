@@ -25,6 +25,7 @@ entity gbc_snd is
 
         snd_left     : out std_logic_vector(15 downto 0);
         snd_right    : out std_logic_vector(15 downto 0);
+        channels_on  : out std_logic_vector(3 downto 0);
 
         -- savestates              
         SaveStateBus_Din  : in     std_logic_vector(BUS_buswidth-1 downto 0);
@@ -192,6 +193,8 @@ architecture SYN of gbc_snd is
 	signal noi_dac_out		 : signed(8 downto 0);
     
 begin
+
+    channels_on <= noi_playing & wav_playing & sq2_playing & sq1_playing when snd_enable = '1' else "0000";
 
    iREG_SAVESTATE_Sound1     : entity work.eReg_Savestate generic map ( REG_SAVESTATE_Sound1 ) port map (clk, SaveStateBus_Din, SaveStateBus_Adr, SaveStateBus_wren, SaveStateBus_rst, reg_wired_or(0), SS_Sound1_BACK, SS_Sound1);  
    iREG_SAVESTATE_Sound2     : entity work.eReg_Savestate generic map ( REG_SAVESTATE_Sound2 ) port map (clk, SaveStateBus_Din, SaveStateBus_Adr, SaveStateBus_wren, SaveStateBus_rst, reg_wired_or(1), SS_Sound2_BACK, SS_Sound2);  

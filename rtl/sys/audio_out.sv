@@ -2,7 +2,9 @@
 // Two one-pole low-pass stages at the 4 MHz APU rate (~40 kHz corner) then decimation.
 // clk_audio is generated here (clk_sys / 703 = 48.009 kHz); samples change on its
 // falling edge so the HDMI core can safely capture them on the rising edge.
-module audio_out (
+module audio_out #(
+    parameter [9:0] LAST_TICK = 10'd702
+) (
     input             clk,          // clk_sys 33.75 MHz
     input             ce,           // 4 MHz
     input             mute,
@@ -51,11 +53,11 @@ reg [5:0] ramp_tick = 0;
 wire [2:0] target = mute ? 3'd0 : (volume > 4 ? 3'd4 : volume);
 reg [9:0] div = 0;
 always @(posedge clk) begin
-    if (div == 10'd702) div <= 0;
+    if (div == LAST_TICK) div <= 0;
     else div <= div + 1'd1;
     smp <= 0;
     if (div == 10'd0)   clk_audio <= 1;
-    if (div == 10'd351) begin
+    if (div == ((LAST_TICK + 1'b1) >> 1)) begin
         clk_audio <= 0;
         ramp_tick <= ramp_tick + 1'b1;
         if (ramp_tick == 0) begin
@@ -69,4 +71,47 @@ always @(posedge clk) begin
     end
 end
 
+endmodule
+
+// I2S, 16-bit samples in 32-bit slots. Each bit takes 11 sys clocks, so a
+// stereo frame takes 704 clocks. WS changes one bit before the next MSB.
+module audio_i2s (
+    input             clk,
+    input             reset,
+    input      [15:0] left,
+    input      [15:0] right,
+    output reg        bclk,
+    output reg        ws,
+    output reg        data
+);
+    reg [2:0] divider;
+    reg [5:0] bit_index;
+    reg [15:0] shifter, held_right;
+
+    always @(posedge clk) begin
+        if (reset) begin
+            divider <= 0;
+            bclk <= 0;
+            ws <= 1;
+            data <= 0;
+            bit_index <= 0;
+            shifter <= 0;
+            held_right <= 0;
+        end else if (divider != 0) begin
+            divider <= divider - 1'b1;
+        end else begin
+            bclk <= ~bclk;
+            divider <= bclk ? 3'd4 : 3'd5;
+            if (bclk) begin
+                bit_index <= bit_index + 1'b1;
+                data <= shifter[15];
+                shifter <= {shifter[14:0], 1'b0};
+                case (bit_index)
+                    6'd0: begin ws <= 0; shifter <= left; held_right <= right; end
+                    6'd32: begin ws <= 1; shifter <= held_right; end
+                    default: ;
+                endcase
+            end
+        end
+    end
 endmodule

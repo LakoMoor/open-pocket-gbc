@@ -64,6 +64,7 @@ module gb (
 	// audio
 	output [15:0] audio_l,
 	output [15:0] audio_r,
+	output [3:0] audio_channels,
 	input         audio_no_pops,
 
 	// Megaduck?
@@ -525,6 +526,7 @@ gbc_snd audio (
 	.s1_writedata  ( snd_d_in       	),
 
    .snd_left 		( audio_l  			),
+	.channels_on ( audio_channels ),
 	.snd_right  	( audio_r  			),
 	
   .SaveStateBus_Din  (SaveStateBus_Din ), 

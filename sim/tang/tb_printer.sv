@@ -9,7 +9,7 @@ reg [3:0] strobes=0;
 iosys dut (
  .clk(clk),.reset(reset),.sdram_ready(1'b0),.rv_ack(1'b0),.rv_rdata(32'd0),.rv_rvalid(1'b0),
  .flash_miso(1'b1),.sd_miso(1'b1),.cart_miso(1'b1),.link_sc(sc),.link_si(si),.prn_so(so),
- .inputs(16'd0),.frame_tick(1'b0),.stat_gbc(1'b0),.stat_2x(1'b0),.stat_buf(2'd0),
+ .inputs(16'd0),.frame_tick(1'b0),.stat_gbc(1'b0),.stat_2x(1'b0),.stat_buf(2'd0),.stat_apu(4'd0),
  .uart_seen(1'b0),.uart_byte(8'd0),.aud_smp(1'b0),.aud_mono8(8'd128),.gpio_in(3'd0),.cram_wr(1'b0));
 task wr(input[31:0] a,input[31:0] v);
  begin @(negedge clk);address=a;value=v;strobes=15;valid=1;@(negedge clk);valid=0;strobes=0;end

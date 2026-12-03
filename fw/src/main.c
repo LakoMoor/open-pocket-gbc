@@ -3903,8 +3903,17 @@ static void dbg_update(uint32_t st) {
     sfmt(b, sizeof b, "FPS %2u  %s %s  PAD %s  UP %02u:%02u:%02u", fps, (st & 1) ? "GBC" : "DMG",
          (st & 2) ? "2X" : "1X", pad, s / 3600, (s / 60) % 60, s % 60);
     dbg_line(0, b);
-    sfmt(b, sizeof b, "%-24s %-8s %uK %s", game.name, mapper_name(game.cart_type), game.rom_bytes >> 10,
-         game.save_pending ? "*" : "");
+    if (REG_ID & 64) {
+        char apu[5], title[18];
+        memcpy(title, game.name, sizeof title - 1);
+        title[sizeof title - 1] = 0;
+        for (int i = 0; i < 4; i++) apu[i] = st & (1u << (6 + i)) ? '1' + i : '-';
+        apu[4] = 0;
+        sfmt(b, sizeof b, "%-17s %s %uK APU %s", title, mapper_name(game.cart_type), game.rom_bytes >> 10, apu);
+    } else {
+        sfmt(b, sizeof b, "%-24s %-8s %uK %s", game.name, mapper_name(game.cart_type), game.rom_bytes >> 10,
+             game.save_pending ? "*" : "");
+    }
     dbg_line(1, b);
     sfmt(b, sizeof b, "%2ufps   %s", fps, pad);
     dbg_line(2, b);
