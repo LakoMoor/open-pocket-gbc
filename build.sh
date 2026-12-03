@@ -34,12 +34,21 @@ yosys -q -l "$OUT/yosys.log" -m slang -p "
   tee -o $OUT/stat.txt stat
 "
 
+# The HDMI profile changes both pixel clocks. Keep the 720p constraints for
+# the standalone HDMI test, which always uses the 74.25 MHz pixel clock.
+sdc=rtl/board/clocks480.sdc
+if [ "$TOP" = hdmi_test_top ] || [[ " ${DEFS:-} " =~ [[:space:]](-D[[:space:]]*VIDEO_720P)([[:space:]]|=) ]]; then
+    sdc=rtl/board/clocks.sdc
+elif [[ " ${DEFS:-} " =~ [[:space:]](-D[[:space:]]*MINIMAL)([[:space:]]|=) ]]; then
+    sdc=rtl/board/clocks_min.sdc
+fi
+
 echo "== nextpnr"
 # The design is close to full: when placement fails, try other placer seeds.
 rm -f "$OUT/pnr.json"                       # never pack a stale placement
 PLACED=0
 for SEED in ${SEEDS:-1 42 7 21 3 99 1234 5 13 77 256 8}; do
-  if nextpnr-himbaechel -q -l "$OUT/nextpnr.log" --json "$OUT/synth.json" --write "$OUT/pnr.json"       --device GW2AR-LV18QN88C8/I7 --vopt family=GW2A-18C --vopt cst=rtl/board/tangnano20k.cst       ${PNR_OPTS---pre-pack rtl/board/place.py --sdc rtl/board/clocks.sdc --vopt ioreg_in_iob} ${NEXTPNR_EXTRA---placer-heap-cell-placement-timeout 100000}       --timing-allow-fail --seed $SEED; then
+  if nextpnr-himbaechel -q -l "$OUT/nextpnr.log" --json "$OUT/synth.json" --write "$OUT/pnr.json"       --device GW2AR-LV18QN88C8/I7 --vopt family=GW2A-18C --vopt cst=rtl/board/tangnano20k.cst       ${PNR_OPTS---pre-pack rtl/board/place.py --sdc $sdc --vopt ioreg_in_iob} ${NEXTPNR_EXTRA---placer-heap-cell-placement-timeout 100000}       --timing-allow-fail --seed $SEED; then
     echo "placed with seed $SEED"; PLACED=1; break
   fi
   echo "seed $SEED failed"

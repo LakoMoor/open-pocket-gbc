@@ -69,7 +69,7 @@ The flow:
 1. `read_slang` reads all SystemVerilog/Verilog sources listed in `rtl/files.f`.
 2. The GHDL netlists `rtl/gen/GBse.v` (CPU) and `rtl/gen/gbc_snd.v` (APU) are added with `read_verilog`.
 3. `synth_gowin` synthesizes the design.
-4. `nextpnr-himbaechel` places and routes it, using the pin file `rtl/board/tangnano20k.cst`, the timing constraints `clocks.sdc` and a pre-pack placement script `place.py`.
+4. `nextpnr-himbaechel` places and routes it, using the pin file `rtl/board/tangnano20k.cst`, timing constraints for the selected video profile and a pre-pack placement script `place.py`.
 5. `gowin_pack` writes the bitstream.
 
 Utilization and Fmax are printed at the end. Logs are in `build/gbc_top/`.
@@ -88,7 +88,7 @@ Pass Verilog defines through `DEFS`, e.g. `DEFS="-D MENU_AT_BOOT -D VIDEO_720P" 
 | `HDMI_PATTERN` | Test pattern instead of the game picture. |
 | `NO_CORE` | Build without the Game Boy core (video/SDRAM bring-up). |
 | `I2S_AUDIO` | Output stereo I2S (16-bit samples, 32-bit slots, approximately 48 kHz) on the DualShock pins. Use GPIO buttons or USB controls with this build. BCLK is pin 17, WS pin 18, DATA pin 20. Use a 3.3 V-compatible DAC that accepts I2S without MCLK. |
-| `MINIMAL` | The low-power bitstream (`opgbc_fpga_min.bin` in the releases): no HDMI and no PLL for it, no LEDs, link port, printer, Bluetooth, cartridge port or USB audio. Only the LCD, the speaker, the buttons and DualShock, SD and the USB remote stay. Place it with the constraints without the HDMI clocks: `DEFS="-D MINIMAL" PNR_OPTS="--pre-pack rtl/board/place.py --sdc rtl/board/clocks_min.sdc --vopt ioreg_in_iob" ./build.sh gbc_top`. |
+| `MINIMAL` | The low-power bitstream (`opgbc_fpga_min.bin` in the releases): no HDMI and no PLL for it, no LEDs, link port, printer, Bluetooth, cartridge port or USB audio. Only the LCD, the speaker, the buttons and DualShock, SD and the USB remote stay. Build with `DEFS="-D MINIMAL" ./build.sh gbc_top` to select constraints without HDMI clocks. |
 | `SCR_ENGINE` | Hardware encoder for the live screen (`rtl/sys/scr_engine.sv`). Does not fit next to the full design. |
 | `NO_CART_PORT` | Leaves out the cartridge flash / original-cartridge reader port. |
 | `HDMI_MIN_INFOFRAMES` | Only the AVI InfoFrame on HDMI (no SPD or audio InfoFrame). |
