@@ -58,7 +58,7 @@ class Worker:
         self.assets = self.base / 'assets'
         self.env = dict(os.environ)
         # Do not inherit experimental feature defines from an interactive shell.
-        for key in ('DEFS', 'OUT_DIR', 'SEEDS', 'NEXTPNR_EXTRA', 'PNR_OPTS', 'PACK_EXTRA'):
+        for key in ('DEFS', 'OUT_DIR', 'SEEDS', 'NEXTPNR_EXTRA', 'PNR_OPTS', 'PACK_EXTRA', 'REUSE_SYNTH'):
             self.env.pop(key, None)
         tools = self.env.get('TOOLS')
         if not tools:

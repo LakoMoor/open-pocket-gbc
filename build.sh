@@ -22,17 +22,25 @@ case "$TOP" in
   *) echo "unknown top $TOP"; exit 1;;
 esac
 
-echo "== yosys ($TOP)"
-SL="--compat vcs --allow-use-before-declare --relax-enum-conversions --allow-merging-ansi-ports --allow-dup-initial-drivers --ignore-assertions"
-GHDL_NETLISTS=""
-[ "$TOP" = gbc_top ] && GHDL_NETLISTS="read_verilog -overwrite rtl/gen/GBse.v rtl/gen/gbc_snd.v;"
-yosys -q -l "$OUT/yosys.log" -m slang -p "
-  read_slang $SL --top $TOP -D SYNTHESIS ${DEFS:-} -I rtl/gb -I rtl/sys $SRCS;
-  $GHDL_NETLISTS
-  hierarchy -top $TOP;
-  synth_gowin -top $TOP -family gw2a -json $OUT/synth.json;
-  tee -o $OUT/stat.txt stat
-"
+if [ "${REUSE_SYNTH:-0}" = 1 ]; then
+  if [ ! -s "$OUT/synth.json" ]; then
+    printf 'No netlist to reuse in %s\n' "$OUT" >&2
+    exit 1
+  fi
+  echo "== reusing $OUT/synth.json"
+else
+  echo "== yosys ($TOP)"
+  SL="--compat vcs --allow-use-before-declare --relax-enum-conversions --allow-merging-ansi-ports --allow-dup-initial-drivers --ignore-assertions"
+  GHDL_NETLISTS=""
+  [ "$TOP" = gbc_top ] && GHDL_NETLISTS="read_verilog -overwrite rtl/gen/GBse.v rtl/gen/gbc_snd.v;"
+  yosys -q -l "$OUT/yosys.log" -m slang -p "
+    read_slang $SL --top $TOP -D SYNTHESIS ${DEFS:-} -I rtl/gb -I rtl/sys $SRCS;
+    $GHDL_NETLISTS
+    hierarchy -top $TOP;
+    synth_gowin -top $TOP -family gw2a -json $OUT/synth.json;
+    tee -o $OUT/stat.txt stat
+  "
+fi
 
 # The HDMI profile changes both pixel clocks. Keep the 720p constraints for
 # the standalone HDMI test, which always uses the 74.25 MHz pixel clock.
@@ -48,7 +56,7 @@ echo "== nextpnr"
 rm -f "$OUT/pnr.json"                       # never pack a stale placement
 PLACED=0
 for SEED in ${SEEDS:-1 42 7 21 3 99 1234 5 13 77 256 8}; do
-  if nextpnr-himbaechel -q -l "$OUT/nextpnr.log" --json "$OUT/synth.json" --write "$OUT/pnr.json"       --device GW2AR-LV18QN88C8/I7 --vopt family=GW2A-18C --vopt cst=rtl/board/tangnano20k.cst       ${PNR_OPTS---pre-pack rtl/board/place.py --sdc $sdc --vopt ioreg_in_iob} ${NEXTPNR_EXTRA---placer-heap-cell-placement-timeout 100000}       --timing-allow-fail --seed $SEED; then
+  if nextpnr-himbaechel -q -l "$OUT/nextpnr.log" --json "$OUT/synth.json" --write "$OUT/pnr.json"       --device GW2AR-LV18QN88C8/I7 --vopt family=GW2A-18C --vopt cst=rtl/board/tangnano20k.cst       ${PNR_OPTS---pre-pack rtl/board/place.py --sdc $sdc --vopt ioreg_in_iob} ${NEXTPNR_EXTRA---placer-heap-cell-placement-timeout 1024}       --timing-allow-fail --seed $SEED; then
     echo "placed with seed $SEED"; PLACED=1; break
   fi
   echo "seed $SEED failed"

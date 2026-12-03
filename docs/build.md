@@ -62,7 +62,7 @@ The workflow does not make failing RTL placeable by itself. FPGA attempts are bo
 ./build.sh gbc_top          # ~8 minutes; output: build/gbc_top/gbc_top.fs
 ```
 
-Set `OUT_DIR` to keep separate build variants, for example `OUT_DIR=build/gbc_top_1.9 ./build.sh gbc_top`. Each directory keeps its own synthesis, placement and packed bitstream; Full and Minimal builds no longer need to overwrite each other's output.
+Set `OUT_DIR` to keep separate build variants, for example `OUT_DIR=build/gbc_top_1.9 ./build.sh gbc_top`. Each directory keeps its own synthesis, placement and packed bitstream; Full and Minimal builds no longer need to overwrite each other's output. Use `REUSE_SYNTH=1` with the same output directory, top, and feature defines to try another seed without repeating synthesis.
 
 The flow:
 
