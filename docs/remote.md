@@ -90,7 +90,8 @@ Studio (Settings) and the Android app (Settings) read and change the settings of
 Requires `pip install pyserial`. The port is found automatically (VID 0403, PID 6010); use `--port COM6` to override.
 
 ```sh
-python tools/remote.py                     # interactive (Windows console)
+python3 tools/remote.py                    # interactive keyboard remote
+python3 tools/remote.py --probe            # read the connected firmware identity (1.9+)
 python tools/remote.py "M . D D A"         # run a sequence
 ```
 

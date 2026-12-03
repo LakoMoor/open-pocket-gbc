@@ -39,6 +39,20 @@ def find_port():
     sys.exit('board UART not found, use --port (available: %s)' % ', '.join(p.device for p in ports))
 
 
+def probe(port):
+    """Read the firmware identity without pressing controller buttons."""
+    with serial.Serial(port, 115200, timeout=0.25, write_timeout=1) as link:
+        link.reset_input_buffer()
+        deadline = time.monotonic() + 4
+        while time.monotonic() < deadline:
+            link.write(b'?')
+            response = link.read_until(b'\n', 512)
+            hello = response.find(b'#HELLO ')
+            if hello != -1 and response.endswith(b'\n'):
+                return response[hello:].decode('ascii', 'replace').strip()
+    raise SystemExit(f'No firmware response on {port} (the identity query needs firmware 1.9 or later)')
+
+
 class Pad:
     def __init__(self, port, hold, gap):
         self.s = serial.Serial(port, 115200, timeout=0)
@@ -133,10 +147,17 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('seq', nargs='?', help='button sequence (default: interactive)')
     ap.add_argument('--port', help='serial port (default: auto)')
+    ap.add_argument('--probe', action='store_true', help='read the connected firmware identity without pressing buttons')
     ap.add_argument('--hold', type=float, default=0.12, help='tap length in seconds')
     ap.add_argument('--gap', type=float, default=0.35, help='pause after a tap / for "."')
     a = ap.parse_args()
-    pad = Pad(a.port or find_port(), a.hold, a.gap)
+    port = a.port or find_port()
+    if a.probe:
+        if a.seq:
+            ap.error('--probe does not take a button sequence')
+        print(probe(port))
+        return
+    pad = Pad(port, a.hold, a.gap)
     try:
         if a.seq:
             pad.run(a.seq)
