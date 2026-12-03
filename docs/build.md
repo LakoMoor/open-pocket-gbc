@@ -153,6 +153,14 @@ rgblink -o build/diagnostics/apu_test.gb build/diagnostics/apu_test.o
 rgbfix -p 0 -v -t "POCKET APU TEST" build/diagnostics/apu_test.gb
 ```
 
+Capture one complete cycle from each device as a 16-bit PCM WAV. For example, extract the audio of an existing capture with `ffmpeg -i capture.mkv -c:a pcm_s16le capture.wav`. Report per-tone RMS, peak level, and the estimated pitch of the three tonal channels:
+
+```sh
+python3 tools/compare_apu.py game-boy.wav tang.wav --game-boy-start 0.5 --tang-start 0.8
+```
+
+Set each start time to the onset of the first pulse. Keep capture gain fixed across the two recordings when comparing levels.
+
 At power-up the last played game starts (or the menu, see System → Start-up). Games are picked in *Menu → Library → Internal Flash*; SD card games in *Library → SD Card*.
 
 Flash layout (8 MB on-board flash):
