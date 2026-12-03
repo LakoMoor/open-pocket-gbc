@@ -207,6 +207,7 @@ static void flash_dir_read(void) {
 typedef struct { uint32_t magic, rom_size, rsv[2]; char name[48]; } cart_hdr_t;
 static uint32_t   cart_id, cart_size;
 static cart_hdr_t cart;
+static uint8_t cart_meta[7];
 static int        cart_valid;
 static int        cart_reader;        // no flash answered, but an original cartridge did (gbcart.c)
 
@@ -224,6 +225,7 @@ static void cart_probe(void) {
         flash_read(0, &cart, sizeof cart);
         cart.name[47] = 0;
         cart_valid = cart.magic == CART_MAGIC && cart.rom_size >= 0x8000 && cart.rom_size <= cart_rom_max();
+        if (cart_valid) flash_read(CART_ROM + 0x143, cart_meta, sizeof cart_meta);
         flash_sleep();
     } else {
         // no W25Q: maybe the cartridge reader with an original cartridge in it
@@ -241,6 +243,7 @@ static void cart_probe(void) {
             while (n && cart.name[n - 1] == ' ') n--;
             if (!n) strcpy(cart.name, "Cartridge");
             cart_valid = cart.rom_size <= ROM_MAX;
+            if (cart_valid) memcpy(cart_meta, h + 0x43, sizeof cart_meta);
         }
     }
     flash_select(0);
@@ -522,6 +525,7 @@ static int cart_write_rom(void) {
     flash_select(0);
     if (bad) { message_screen("Cartridge write failed", "check the wiring"); wait_ms(2000); return -1; }
     cart = h;
+    for (unsigned i = 0; i < sizeof cart_meta; i++) cart_meta[i] = sdram(ROM_BASE + 0x143)[i];
     cart_valid = 1;
     logf("cartridge written: %s, %u bytes\n", h.name, h.rom_size);
     return 0;
@@ -869,6 +873,11 @@ static void flash_del_game(int idx) {
     memmove(&fl_dir[idx], &fl_dir[idx + 1], (fl_count - 1 - idx) * sizeof(fl_entry_t));
     fl_count--;
     flash_dir_write();
+    if (set.last_src == 1) {
+        if (set.last_flash == idx) set.last_src = 0;
+        else if (set.last_flash > idx) set.last_flash--;
+        settings_save();
+    }
     for (int i = 0; i < N_RECENT; i++) {        // recent entries point at flash indices too
         recent_t *r = &ex.rec[i];
         if (r->src != 1) continue;
@@ -2360,17 +2369,16 @@ static void build_page(void) {
         if (cart_valid) {
             item_t *it = add(I_PLAY_CART, G_PLAY, "Play", "Load the game from the cartridge. Saves are kept on it.");
             strncpy(it->value, cart.name, 24);
+            rom_card(cart_meta, cart.rom_size);
         }
         if (cart_reader) {
             add_info("Source", "original cartridge");
             if (cart_valid) {
-                add_info("ROM", "%u KB", cart.rom_size >> 10);
                 add_info("Saves", "on the cartridge");
             } else add_info("Game", "none: insert a cartridge");
         } else if (cart_size) {
             add_info("Chip", "%06x, %u MB", cart_id, cart_size >> 20 ? cart_size >> 20 : 1);
             if (cart_valid) {
-                add_info("ROM", "%u KB", cart.rom_size >> 10);
                 add_info("Room for", "%u KB ROM", cart_rom_max() >> 10);
             } else add_info("Game", "none (write from SD)");
             add(I_ERASE_CART, G_RESET, "Erase Cartridge", "Remove the game and its save from the cartridge flash.");
