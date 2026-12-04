@@ -1988,7 +1988,8 @@ static int status_glyphs(uint8_t *g) {
 enum {
     P_MAIN, P_LIBRARY, P_BROWSER, P_DISPLAY, P_AUDIO, P_CONTROLS, P_SYSTEM, P_INFO,
     P_CART, P_FILEACT, P_GAME, P_POWER, P_SLEEP, P_CHOICE,
-    P_RECENT, P_CHEATS, P_CHEATACT, P_CODE, P_FLACT, P_UPDATE, P_UPDCONFIRM, P_TOOLS, P_GALLERY, P_FAVORITES, P_RECENT_ACTION
+    P_RECENT, P_CHEATS, P_CHEATACT, P_CODE, P_FLACT, P_UPDATE, P_UPDCONFIRM, P_TOOLS, P_GALLERY, P_FAVORITES, P_RECENT_ACTION,
+    P_MOVIES
 };
 enum {
     I_NONE, I_RESUME, I_LIBRARY, I_SAVE, I_RESET, I_PG_DISPLAY, I_PG_AUDIO, I_PG_CONTROLS,
@@ -1999,7 +2000,7 @@ enum {
     I_PG_RECENT, I_RECENT, I_SHOT, I_PG_CHEATS, I_CHEAT, I_CHEAT_ADD, I_CHEAT_TOGGLE, I_CHEAT_EDIT,
     I_CHEAT_DEL, I_COPY_FLASH, I_FL_PLAY, I_FL_DEL, I_PG_UPDATE, I_UPD_FW, I_UPD_FPGA, I_UPD_GO,
     I_PG_TOOLS, I_PRINTER, I_LASTPRINT, I_GALLERY, I_GDIR, I_GPHOTO, I_GUP, I_SOUND_TEST, I_DISPLAY_TEST,
-    I_FAVORITES, I_RECENT_PLAY, I_PIN, I_RANDOM, I_PALETTE_LOAD, I_MOVIE_RECORD, I_MOVIE_PLAY
+    I_FAVORITES, I_RECENT_PLAY, I_PIN, I_RANDOM, I_PALETTE_LOAD, I_MOVIE_RECORD, I_MOVIE_PLAY, I_PG_MOVIES
 };
 
 typedef struct {
@@ -2019,6 +2020,7 @@ static item_t items[MAX_ITEMS];
 static int nitems;
 static int page, cursor, scroll;
 static char page_title[48];
+static int movie_parent, movie_cursor;
 
 static const char *const o_disp[]  = { "Original", "Pixel Grid", "Scanlines" };
 static const char *const o_pal[]   = { "Gray", "Green", "Pocket", "Light", "Amber", "Pocket Gray", "Custom (SD)" };
@@ -2169,7 +2171,7 @@ static void add_game_extras(void) {
     add_opt(G_PLAY, "Game Speed", "Holding R on a DualShock temporarily doubles speed.", &speed_mode, av_controls() ? 3 : 2, o_speed);
     if (movie_available()) {
         add(I_MOVIE_RECORD, G_PLAY, "Record Input Movie", "Restart this ROM and capture input per frame to SD. S1 stops.");
-        add(I_MOVIE_PLAY, G_PLAY, "Play Input Movie", "Restart this ROM and play its latest capture from SD. S1 stops.");
+        add(I_PG_MOVIES, G_PLAY, "Play Input Movie", "Choose an input recording for this ROM from the SD card.");
     }
     item_t *it = add(I_SHOT, G_DISPLAY, "Screenshot", "Save the picture as a BMP in /Screenshots on the SD card.");
     if (shot_msg[0]) strncpy(it->value, shot_msg, sizeof it->value - 1);
@@ -2196,6 +2198,25 @@ static void rom_card(const uint8_t *header, uint32_t bytes) {
 static void build_page(void) {
     nitems = 0;
     switch (page) {
+    case P_MOVIES: {
+        strcpy(page_title, "Input Movies");
+        if (!sd_mounted) sd_mount();
+        if (!sd_mounted) {
+            add_info("SD card unavailable", "");
+            break;
+        }
+        uint8_t present[MOVIE_SLOTS] = {0};
+        int slot = movie_scan_slots(movie_crc(sdram(ROM_BASE), game.rom_bytes), present);
+        if (slot < 0) add_info("No recordings", "Record an input movie first");
+        for (; slot >= 0; slot--) {
+            if (!present[slot]) continue;
+            item_t *it = add(I_MOVIE_PLAY, G_PLAY, "", "Restart and replay this recording. S1 stops.");
+            sfmt(it->value + 20, sizeof it->value - 20, "#%02d", slot);
+            it->label = it->value + 20;
+            it->arg = slot;
+        }
+        break;
+    }
     case P_CHOICE:
         strncpy(page_title, ch_item.label, sizeof page_title - 1);
         for (int i = 0; i < ch_item.nopt; i++) add(I_CHOICE, 0, ch_item.opts[i], ch_item.desc)->arg = i;
@@ -3506,8 +3527,13 @@ static int activate(item_t *it, int dir) {
         break;
     }
     case I_DISPLAY_TEST: display_test(); break;
-    case I_MOVIE_RECORD: movie_run(0); break;
-    case I_MOVIE_PLAY: movie_run(1); break;
+    case I_MOVIE_RECORD: movie_run(-1); break;
+    case I_PG_MOVIES:
+        movie_parent = page;
+        movie_cursor = cursor;
+        go(P_MOVIES, 0);
+        break;
+    case I_MOVIE_PLAY: movie_run(it->arg); break;
     case I_PALETTE_LOAD:
         if (sd_mounted) custom_palette_load(); else sd_mount();
         message_screen(custom_palette_ready ? "Palette loaded" : "Palette unavailable", "/Palette.opal");
@@ -3813,6 +3839,7 @@ static int back(void) {
     case P_CHOICE: go(ch_ret_page, 0); cursor = ch_ret_cursor; break;
     case P_CHEATACT: go(P_CHEATS, 0); cursor = ch_sel; break;
     case P_RECENT_ACTION: go(recent_parent, 0); if (recent_cursor < nitems) cursor = recent_cursor; break;
+    case P_MOVIES: go(movie_parent, 0); if (movie_cursor < nitems) cursor = movie_cursor; break;
     case P_FAVORITES: go(P_LIBRARY, 0); cursor = 3; break;
     case P_CODE: go(ed_slot >= 0 ? P_CHEATACT : P_CHEATS, 0); break;
     case P_FLACT: strcpy(page_title, "Internal Flash"); go(P_BROWSER, 0); if (flash_cursor < nitems) cursor = flash_cursor; break;

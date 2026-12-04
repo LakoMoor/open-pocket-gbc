@@ -31,7 +31,7 @@ static uint8_t movie_pad(uint32_t keys) {
                      ((keys & (K_UP | K_DOWN)) << 2) | ((keys & K_LEFT) >> 1) | ((keys & K_RIGHT) >> 3));
 }
 
-static int movie_last_slot(uint32_t crc) {
+static int movie_scan_slots(uint32_t crc, uint8_t *present) {
     DIR dir;
     if (f_opendir(&dir, "/Movies") != FR_OK) return -1;
     char prefix[13];
@@ -44,7 +44,9 @@ static int movie_last_slot(uint32_t crc) {
             strcasecmp(name + 11, ".opm")) continue;
         int a = name[9] - '0', b = name[10] - '0';
         if (a < 0 || a > 9 || b < 0 || b > 9) continue;
-        if (10 * a + b > last) last = 10 * a + b;
+        int slot = 10 * a + b;
+        if (present) present[slot] = 1;
+        if (slot > last) last = slot;
     }
     f_closedir(&dir);
     return last;
@@ -86,8 +88,10 @@ static int movie_wait_ready(void) {
     return 1;
 }
 
-static void movie_run(int playback) {
+// A negative slot starts a new recording.
+static void movie_run(int slot) {
     if (!movie_available()) return;
+    int playback = slot >= 0;
     if (scr_on) scr_stop();
     if (!sd_mounted) sd_mount();
     const char *error = "Insert a writable SD card";
@@ -98,16 +102,14 @@ static void movie_run(int playback) {
     error = "Could not open Movies on SD";
 
     header.rom_crc = movie_crc(sdram(ROM_BASE), game.rom_bytes);
-    int slot = movie_last_slot(header.rom_crc);
     if (playback) {
-        if (slot < 0) { error = "No recording for this ROM"; goto done; }
         sfmt(path, sizeof path, "/Movies/%08x-%02d.opm", header.rom_crc, slot);
         if (!movie_load(path, &header, samples)) {
             error = "Invalid movie or boot mode";
             goto done;
         }
     } else {
-        slot++;
+        slot = movie_scan_slots(header.rom_crc, 0) + 1;
         if (slot >= MOVIE_SLOTS) { error = "Movie slots full for this ROM"; goto done; }
         FRESULT dir = f_mkdir("/Movies");
         if (dir != FR_OK && dir != FR_EXIST) goto done;

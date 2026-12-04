@@ -100,7 +100,7 @@ On matching firmware and bitstream, select **System → Language → Russian**. 
 
 ## Input movies
 
-Build with `DEFS="-D INPUT_MOVIES"`. Load a 32 KiB ROM-only game, then use **Game → Record Input Movie** or **Play Input Movie**. Each action resets the game and samples or applies one input byte per 70,224 core ticks. Press **S1** or send **MENU** over USB to stop. A movie can contain up to 32,768 frames. Playback uses the highest numbered recording for the loaded ROM in `/Movies` and checks its contents, game model and fast-boot setting.
+Build with `DEFS="-D INPUT_MOVIES"`. Load a 32 KiB ROM-only game, then use **Game → Record Input Movie** or **Play Input Movie**. The playback menu lists recordings from `/Movies` for the loaded ROM, with the highest slot first. Select a recording to play it. Recording and playback reset the game and sample or apply one input byte per 70,224 core ticks. Press **S1** or send **MENU** over USB to stop. A movie can contain up to 32,768 frames. Playback checks the selected file's contents, game model and fast-boot setting.
 
 This first version supports plain ROMs and excludes active cheats, cartridge RAM and a configured link/printer. Each run starts with a warm reset. For repeatable behavior, use games that initialize the memory they use. Input movies leave the game at the final completed frame when the menu returns.
 

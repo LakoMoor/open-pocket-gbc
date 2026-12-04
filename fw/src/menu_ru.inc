@@ -19,6 +19,8 @@ static const struct { const char *en, *ru; } russian_menu[] = {
     {"Add Code", "Добавить код"}, {"Edit Code", "Изменить код"}, {"Delete Code", "Удалить код"},
     {"Enabled", "Включено"}, {"Active patches", "Активные коды"},
     {"Record Input Movie", "Запись кнопок"}, {"Play Input Movie", "Повтор кнопок"},
+    {"Input Movies", "Повторы"}, {"No recordings", "Нет записей"},
+    {"Record an input movie first", "Сначала сделайте запись"}, {"SD card unavailable", "SD-карта недоступна"},
     {"Display", "Экран"}, {"Audio", "Звук"}, {"Controls", "Управление"},
     {"Power", "Питание"}, {"Tools", "Инструменты"}, {"Info", "Сведения"},
     {"Sleep", "Сон"}, {"Sleep Now", "Режим сна"},
