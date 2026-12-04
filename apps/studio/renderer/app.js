@@ -30,6 +30,10 @@ async function status() {
 $('.badge').onclick = () => S.connect().then(status);
 
 // ---------------------------------------------------------------- install
+const slowJtag = $('#slow-jtag');
+slowJtag.checked = localStorage.getItem('slow-jtag') === '1';
+slowJtag.onchange = () => localStorage.setItem('slow-jtag', slowJtag.checked ? '1' : '0');
+
 function item(label, value, onclick, primary, disabled) {
   const b = document.createElement('button');
   b.className = 'item' + (primary ? ' primary' : '');
@@ -46,9 +50,9 @@ function renderInstall() {
   if (src === 'release') {
     const r = release;
     const v = !r ? 'checking…' : r.error ? (r.error.includes('404') ? 'no release published yet' : r.error) : `${r.tag} · ${new Date(r.published).toLocaleDateString()}`;
-    l.append(item('Install the latest release', v, () => start(() => S.installRelease()), true, !r || r.error || !(r.fw || r.fpga)));
+    l.append(item('Install the latest release', v, () => start(slow => S.installRelease(undefined, slow)), true, !r || r.error || !(r.fw || r.fpga)));
     l.append(item('Install Minimal (low power)', r && r.fpgaMin ? 'LCD, speaker, buttons; no HDMI, link port or LEDs' : 'not in this release',
-      () => start(() => S.installRelease('min')), false, !r || r.error || !r.fpgaMin || !r.fw));
+      () => start(slow => S.installRelease('min', slow)), false, !r || r.error || !r.fpgaMin || !r.fw));
     if (r && !r.error) {
       l.append(item('Firmware', r.fw ? kb(r.fw.size) : 'not in the release', null, false, true));
       l.append(item('FPGA bitstream', r.fpga ? kb(r.fpga.size) : 'not in the release', null, false, true));
@@ -64,11 +68,11 @@ function renderInstall() {
     }, false, fpgaBuilding));
     l.append(item('Build FPGA bitstream', fpgaBuilding ? 'Building…' : 'Full · 480p', buildFpga, false, !st.checkout || fpgaBuilding));
     const b = st.build, v = k => b[k] ? `${kb(b[k].size)} · ${ago(b[k].mtime)}` : 'not built';
-    l.append(item('Update everything', 'bitstream + firmware', () => start(() => S.installBuild('all')), true, fpgaBuilding || !b.bitstream || !b.firmware));
-    l.append(item('Firmware', v('firmware'), () => start(() => S.installBuild('firmware')), false, !b.firmware));
-    l.append(item('FPGA bitstream', v('bitstream'), () => start(() => S.installBuild('bitstream')), false, fpgaBuilding || !b.bitstream));
-    l.append(item('Game image', v('games'), () => start(() => S.installBuild('games')), false, !b.games));
-    l.append(item('Try the bitstream until power off', 'SRAM', () => start(() => S.installBuild('sram')), false, fpgaBuilding || !b.bitstream));
+    l.append(item('Update everything', 'bitstream + firmware', () => start(slow => S.installBuild('all', slow)), true, fpgaBuilding || !b.bitstream || !b.firmware));
+    l.append(item('Firmware', v('firmware'), () => start(slow => S.installBuild('firmware', slow)), false, !b.firmware));
+    l.append(item('FPGA bitstream', v('bitstream'), () => start(slow => S.installBuild('bitstream', slow)), false, fpgaBuilding || !b.bitstream));
+    l.append(item('Game image', v('games'), () => start(slow => S.installBuild('games', slow)), false, !b.games));
+    l.append(item('Try the bitstream until power off', 'SRAM', () => start(slow => S.installBuild('sram', slow)), false, fpgaBuilding || !b.bitstream));
   } else {
     for (const [k, label] of [['bitstream', 'FPGA bitstream (.fs or .bin)'], ['firmware', 'Firmware (fw.bin)'], ['games', 'Game image (.bin)']]) {
       l.append(item(label, picked[k] ? picked[k].split(/[\\/]/).pop() : 'choose…', async () => {
@@ -77,7 +81,11 @@ function renderInstall() {
       }));
     }
     const items = ['bitstream', 'firmware', 'games'].filter(k => picked[k]).map(k => ({ kind: k, file: picked[k] }));
-    l.append(item('Install the chosen files', items.length ? items.length + ' file(s)' : '', () => start(() => S.install(items)), true, !items.length));
+    l.append(item('Install the chosen files', items.length ? items.length + ' file(s)' : '', () => start(slow => S.install(items, slow)), true, !items.length));
+    if (picked.bitstream && /\.fs$/i.test(picked.bitstream)) {
+      l.append(item('Try the bitstream until power off', 'SRAM',
+        () => start(slow => S.install([{ kind: 'sram', file: picked.bitstream }], slow))));
+    }
   }
 }
 let fpgaBuilding = false;
@@ -106,7 +114,7 @@ function start(fn) {
   $('#msg').className = 'msg';
   $('#prog').classList.add('show');
   document.querySelectorAll('#ilist .item').forEach(b => b.disabled = true);
-  fn();
+  fn(slowJtag.checked);
 }
 S.on('job', e => {
   if (e.state === 'step') {

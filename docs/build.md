@@ -39,6 +39,8 @@ The Tang Nano exposes two FTDI interfaces. The remote selects the second `/dev/c
 
 In Open Pocket Studio, open **Install → This checkout → Select checkout**, then **Build FPGA bitstream**. **IDE → Build** builds the menu firmware. **Try the bitstream until power off** loads SRAM, and **Update everything** installs both artifacts. The app searches `/opt/homebrew/bin` and `/usr/local/bin` for tools when started from Finder. For an HDMI capture card, install FFmpeg and allow camera access for the app running FFmpeg when macOS prompts. Use `--device INDEX` with `tools/record.py` or the third argument of `grab.sh` to select an AVFoundation video input.
 
+When using **Install → Files…**, select a `.fs` bitstream to try it in SRAM. Enable **Use 1 MHz JTAG** if a JTAG operation has trouble identifying the board.
+
 ### Windows: USB driver for openFPGALoader
 
 The on-board debugger ("20K's FRIEND", 0403:6010) needs the WinUSB driver on **interface 0**:

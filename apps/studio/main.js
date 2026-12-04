@@ -194,7 +194,7 @@ ipcMain.handle('cfg-set', async (_, p, i, v) => {
 
 // items: [{kind: 'bitstream'|'firmware'|'games'|'sram', file}]
 let busy = false;
-async function install(items) {
+async function install(items, slowJtag) {
   if (busy) return send('job', { state: 'error', msg: 'Another install is running.' });
   busy = true;
   try {
@@ -210,6 +210,7 @@ async function install(items) {
       } else if (kind === 'firmware') { label = 'Firmware'; args = [...bin, '-o', '0x100000', '--file-type', 'bin', file]; }
       else { label = 'Games'; args = [...bin, '-o', '0x200000', '--file-type', 'bin', file]; }
       try {
+        if (slowJtag === true) args.unshift('--freq', '1000000');
         await runLoader(args, label, i, items.length);
       } catch (e) {
         // no JTAG (driver, tools): firmware and bitstream also go over the USB serial port
@@ -481,16 +482,16 @@ ipcMain.handle('choose-checkout', async () => {
   ROOT = root;
   return { root };
 });
-ipcMain.handle('install', (_, items) => { install(items); return true; });
+ipcMain.handle('install', (_, items, slowJtag) => { install(items, slowJtag); return true; });
 ipcMain.handle('screen', async (_, on) => { if (on && !(await connect())) return false; if (port) screen(on); return true; });
-ipcMain.handle('install-build', (_, which) => {
+ipcMain.handle('install-build', (_, which, slowJtag) => {
   const BUILD = buildFiles();
   const items = which === 'all' ? [{ kind: 'bitstream', file: BUILD.bitstream }, { kind: 'firmware', file: BUILD.firmware }]
     : which === 'sram' ? [{ kind: 'sram', file: BUILD.bitstream }] : [{ kind: which, file: BUILD[which] }];
-  install(items);
+  install(items, slowJtag);
   return true;
 });
-ipcMain.handle('install-release', async (_, variant) => {
+ipcMain.handle('install-release', async (_, variant, slowJtag) => {
   try {
     const r = await fetchRelease(variant);
     const items = [];
@@ -498,7 +499,7 @@ ipcMain.handle('install-release', async (_, variant) => {
     if (r.files.firmware) items.push({ kind: 'firmware', file: r.files.firmware });
     if (!items.length) throw new Error('the release has no update files');
     log(`release ${r.tag}\n`);
-    install(items);
+    install(items, slowJtag);
   } catch (e) { send('job', { state: 'error', msg: e.message }); }
   return true;
 });
