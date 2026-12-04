@@ -29,7 +29,7 @@ module video_out #(
     input      [15:0] osd_q,
 
     // Shared glyph ROM, synchronous read on the pixel clock.
-    output      [9:0] font_addr,
+    output      [10:0] font_addr,
     input       [7:0] font_q,
 
     // settings (quasi static, from clk_sys domain)
@@ -223,7 +223,9 @@ reg [7:0] attr3;
 reg [14:0] pix3;
 reg [2:0] fx3;
 reg blank_font3;
-assign font_addr = {src2d ? osd_q[6:0] : txt_q[6:0], fy2d};
+wire [7:0] character = src2d ? osd_q[7:0] : txt_q;
+wire box_extend = character[7] && character < 8'ha0;
+assign font_addr = {character >= 8'ha0 ? character : {1'b0, character[6:0]}, fy2d};
 always @(posedge clk) begin
     pix3   <= sel_hi2d ? lb_q[30:16] : lb_q[14:0];
     vis3   <= vis2d;
@@ -232,7 +234,7 @@ always @(posedge clk) begin
     scan3  <= scan2d;
     attr3  <= src2d ? osd_q[15:8] : 8'h07;
     fx3    <= fx2d;
-    blank_font3 <= src2d && pad2d && !osd_q[7];
+    blank_font3 <= src2d && pad2d && !box_extend;
 end
 
 // stage 4: colour

@@ -200,7 +200,7 @@
   function cells(img, w, cellsArr, cols, rows, top, under) {
     const d = img.data;
     for (let cy = 0; cy < rows; cy++) for (let cx = 0; cx < cols; cx++) {
-      const v = cellsArr[cy * cols + cx], attr = v >> 8, ch = v & 0xff, code = ch & 0x7f, ext = ch & 0x80;
+      const v = cellsArr[cy * cols + cx], attr = v >> 8, ch = v & 0xff, code = ch >= 0xa0 ? ch : ch & 0x7f, ext = ch < 0xa0 && (ch & 0x80);
       const fgi = attr & 15, bgi = attr >> 4;
       for (let py = 0; py < 10; py++) {
         const fy = py - 1;

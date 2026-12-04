@@ -53,11 +53,41 @@ ICONS = {
 root = os.path.join(os.path.dirname(__file__), "..")
 path = os.path.join(root, "rtl", "video", "font8x8.hex")
 rows = [l.strip() for l in open(path) if l.strip()]
-assert len(rows) == 1024
+assert len(rows) in (1024, 2048)
+rows = rows[:1024] + ["00"] * 1024
 for code, (name, bits) in ICONS.items():
     for r in range(8):
         rows[code * 8 + r] = "%02x" % bits[r]
-open(path, "w").write("\n".join(rows) + "\n")
+
+# Cyrillic text uses Windows-1251 byte positions above 0x9F. The compact
+# face uses uppercase shapes for lowercase too, for legibility on the LCD.
+latin = dict(zip("АВЕКМНОРСТУХ", "ABEKMHOPCTYX"))
+cyrillic = {
+    "Б": "7e40407c42427c00", "Г": "7e40404040404000",
+    "Д": "1c24242424427e42", "Ё": "247e407840407e00",
+    "Ж": "9254381038549200", "З": "3c42021c02423c00",
+    "И": "42464a5262424200", "Й": "244242464a526242",
+    "Л": "1e22224242428200", "П": "7e42424242424200",
+    "Ф": "107c9292927c1000", "Ц": "4242424242427e02",
+    "Ч": "4242423e02020200", "Ш": "929292929292fe00",
+    "Щ": "929292929292fe02", "Ъ": "e020203c22223c00",
+    "Ы": "828282f29292f200", "Ь": "4040407c42427c00",
+    "Э": "3c42021e02423c00", "Ю": "4c52527252524c00",
+    "Я": "3e42423e0a122200",
+}
+for letter in "АБВГДЕЁЖЗИЙКЛМНОПРСТУФХЦЧШЩЪЫЬЭЮЯ":
+    if letter in latin:
+        code = ord(latin[letter])
+        bits = rows[code * 8:code * 8 + 8]
+    else:
+        bits = [f"{b:02x}" for b in bytes.fromhex(cyrillic[letter])]
+    for case in (letter, letter.lower()):
+        code = case.encode("cp1251")[0]
+        rows[code * 8:code * 8 + 8] = bits
+
+for copy in ("rtl/video", "docs/web", "apps/studio/assets", "apps/android/app/src/main/assets"):
+    with open(os.path.join(root, copy, "font8x8.hex"), "w") as font:
+        font.write("\n".join(rows) + "\n")
 
 hdr = os.path.join(root, "fw", "src", "glyphs.h")
 with open(hdr, "w") as f:

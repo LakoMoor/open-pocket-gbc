@@ -185,7 +185,7 @@ class Board {
 
   io(o) {
     switch (o) {
-      case 0x00: return 0x4f470001;
+      case 0x00: return 0x4f470201; // base I/O and Cyrillic OSD glyphs
       case 0x04: return this.keys;
       case 0x08: return this.ms();
       case 0x0c: {

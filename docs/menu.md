@@ -94,6 +94,10 @@ python3 tools/make_palette.py Palette.opal F0F2DB A9B68A 52604B 1C2421
 
 All settings are stored in the SPI flash at 0x7FF000 when the menu closes.
 
+## Menu language
+
+On matching firmware and bitstream, select **System → Language → Russian**. The Russian display covers common menu labels and choices on HDMI and LCD. Help text and some diagnostics are still in English. Studio, Android and the web remote can render the updated menu font. Existing USB settings commands continue to use English labels.
+
 ## Input movies
 
 Build with `DEFS="-D INPUT_MOVIES"`. Load a 32 KiB ROM-only game, then use **Game → Record Input Movie** or **Play Input Movie**. Each action resets the game and samples or applies one input byte per 70,224 core ticks. Press **S1** or send **MENU** over USB to stop. A movie can contain up to 32,768 frames. Playback uses the highest numbered recording for the loaded ROM in `/Movies` and checks its contents, game model and fast-boot setting.

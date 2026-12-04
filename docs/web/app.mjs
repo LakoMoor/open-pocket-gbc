@@ -117,7 +117,7 @@ function render() {
   function pixel(x,y,c,k=1) { const at=(y*720+x)*4;d[at]=(c>>16)*k;d[at+1]=(c>>8&255)*k;d[at+2]=(c&255)*k; }
   for(let y=0;y<144;y++)for(let x=0;x<160;x++){const c=rgb(fb[y*160+x]);for(let yy=0;yy<3;yy++)for(let xx=0;xx<3;xx++)pixel(120+x*3+xx,24+y*3+yy,c,dim);}
   if(flags&1)for(let cy=0;cy<24;cy++)for(let cx=0;cx<42;cx++){
-    const v=cells[cy*42+cx],attr=v>>8,ch=v&127,ext=v&128;
+    const v=cells[cy*42+cx],attr=v>>8,raw=v&255,ch=raw>=160?raw:raw&127,ext=raw<160&&(raw&128);
     for(let py=0;py<10;py++){const fy=py-1,bits=fy<0||fy>7?(ext?font[ch*8+(fy<0?0:7)]:0):font[ch*8+fy];
       for(let px=0;px<8;px++){const ci=bits>>(7-px)&1?attr&15:attr>>4;if(!ci)continue;for(let yy=0;yy<2;yy++)for(let xx=0;xx<2;xx++)pixel(24+(cx*8+px)*2+xx,(cy*10+py)*2+yy,palette[ci]);}
     }

@@ -35,7 +35,7 @@ typedef struct {
     uint8_t  dim_idx, poll_slow, menu_snd, link_en;    // LCD auto-dim: off / 15 / 30 / 60 s; link_en: 0 off, 1 Game Boy, 2 Bluetooth
     char     last_path[216];
     uint8_t  home_scene, vprinter, stereo, hdmi_scale, grid_level, scan_level, crop_pos;
-    uint8_t lcd_hdmi_sleep, menu_chord, skip_intro, library_sort, safe_area, fast_boot, mute_restore, demo, rsv2[1];
+    uint8_t lcd_hdmi_sleep, menu_chord, skip_intro, library_sort, safe_area, fast_boot, mute_restore, demo, language;
     uint32_t sum;
 } settings_t;
 
@@ -55,6 +55,7 @@ typedef struct {                                       // "OPS2" layout
 } settings_v2_t;
 
 static settings_t set, set_stored;
+#include "menu_ru.inc"
 static uint32_t set_addr;               // 0: flash has no room for settings / saves
 static int      flash_saves;
 
@@ -362,6 +363,8 @@ static void progress_screen(const char *title, const char *name, uint32_t done, 
 }
 
 static void message_screen(const char *title, const char *line) {
+    title = menu_text(title);
+    line = menu_text(line);
     osd_clear(AT(CL_WHITE, CL_SHADE));
     osd_text(21 - (int)strlen(title) / 2, 10, title, AT(CL_WHITE, CL_SHADE));
     osd_text(21 - (int)strlen(line) / 2, 12, line, AT(CL_GREY, CL_SHADE));
@@ -2044,6 +2047,7 @@ static const char *const o_scale[]  = { "Standard", "Smaller" };
 static const char *const o_grid[]   = { "Light", "Dark" };
 static const char *const o_scan[]   = { "Dark", "Light" };
 static const char *const o_pos[]    = { "Center", "Top", "Bottom" };
+static const char *const o_language[] = { "English", "Russian" };
 static const char *const o_sort[]  = { "Name", "Storage", "Recently Played" };
 static const char *const o_chord[]  = { "Select+Start", "Select+B" };
 static uint8_t speed_mode;                   // fast forward toggled in the menu
@@ -2487,6 +2491,7 @@ static void build_page(void) {
         add_opt(G_PLAY, "Attract Mode", "After 30 seconds idle on the home screen, run /Demo.gb from SD. Press a button to exit.", &set.demo, 2, o_offon);
         add(I_DEFAULTS, G_RESET, "Reset Settings", "Restore all settings to their defaults.");
         add(I_PG_UPDATE, G_FLASH, "System Update", "Install new firmware or FPGA bitstream from the SD card.");
+        if (REG_ID & ID_CYRILLIC) add_opt(G_GEAR, "Language", "Menu labels on HDMI and LCD.", &set.language, 2, o_language);
         break;
     case P_INFO: {
         strcpy(page_title, "Info");
@@ -2546,14 +2551,16 @@ static int selectable(int i) { return items[i].id != I_INFO; }
 // value text of an item (options: the current choice)
 static const char *item_value(item_t *it, int sel, char *buf, int n) {
     if (it->id == I_OPT) {
-        if (sel) { sfmt(buf, n, "%c %s %c", G_CHEV_L, it->opts[*it->val], G_CHEV_R); return buf; }
-        return it->opts[*it->val];
+        const char *text = menu_text(it->opts[*it->val]);
+        if (sel) { sfmt(buf, n, "%c %s %c", G_CHEV_L, text, G_CHEV_R); return buf; }
+        return text;
     }
     if (it->id == I_DIR || (it->id >= I_PG_DISPLAY && it->id <= I_PG_INFO) || it->id == I_PG_POWER ||
         it->id == I_LIBRARY || it->id == I_SRC_SD || it->id == I_SRC_FLASH) {
         if (!it->value[0] || it->id == I_DIR) { buf[0] = G_CHEV_R; buf[1] = 0; return buf; }
     }
-    return it->value;
+    if (it->id == I_RESUME || it->id == I_PLAY_CART) return it->value;
+    return menu_text(it->value);
 }
 
 // word-wrapped description, up to `lines` lines of width w
@@ -2583,9 +2590,10 @@ static int is_file(const item_t *it) { return it->id == I_FILE || it->id == I_DI
 
 // label in the theme's letter case: 1 upper, 2 lower (file names keep their case)
 static const char *label_case(const item_t *it, int caps, char *buf, int n) {
-    if (caps == 1) { upcase(buf, it->label, n); return buf; }
-    if (caps == 2 && !is_file(it)) { lowcase(buf, it->label, n); return buf; }
-    return it->label;
+    const char *label = is_file(it) || it->id == I_RECENT ? it->label : menu_text(it->label);
+    if (caps == 1) { upcase(buf, label, n); return buf; }
+    if (caps == 2 && !is_file(it)) { lowcase(buf, label, n); return buf; }
+    return label;
 }
 
 // Marquee: the selected text scrolls when it does not fit (pause, scroll, pause, again).
@@ -2654,7 +2662,13 @@ static void draw_list(int x0, int y0, int w, int rows, const lstyle_t *st, int s
             osd_put(x0 + w, y0 + r, (r >= ty && r < ty + th ? G_THUMB : G_TRACK) | EXT,
                     AT(r >= ty && r < ty + th ? st->val : st->info_label, st->bg));
     }
-    if (nitems == 0) osd_text(x0 + 2, y0, page == P_BROWSER ? "No games in this folder" : "Empty", AT(st->val, st->bg));
+    if (nitems == 0) osd_text(x0 + 2, y0, menu_text(page == P_BROWSER ? "No games in this folder" : "Empty"), AT(st->val, st->bg));
+}
+
+static const char *localized_page_title(void) {
+    if (page == P_GAME || page == P_RECENT_ACTION || page == P_FILEACT || page == P_FLACT)
+        return page_title;
+    return menu_text(page_title);
 }
 
 static const char *title_now(char *buf, int n) {
@@ -2663,7 +2677,7 @@ static const char *title_now(char *buf, int n) {
         sfmt(buf, n, "SD %s", l > 20 ? cur_dir + l - 20 : cur_dir);
         return buf;
     }
-    return page_title;
+    return localized_page_title();
 }
 
 static void status_icons(int x, int y, uint8_t bg, uint8_t on, uint8_t off) {
@@ -2733,7 +2747,7 @@ static void draw_ozone(void) {
         if (s && focus == 0) osd_fill(0, y, 11, ' ', AT(CL_WHITE, b));
         if (s) osd_put(0, y, G_THUMB | EXT, AT(CL_BLUE, b));
         osd_put(2, y, cats[i].icon, AT(s ? CL_BLUE : CL_GREY, b));
-        osd_text(4, y, cats[i].name, AT(s ? CL_BLUE : CL_LIGHT, b));
+        osd_text(4, y, menu_text(cats[i].name), AT(s ? CL_BLUE : CL_LIGHT, b));
     }
     osd_textn(13, 1, title_now(tb, sizeof tb), 23, AT(CL_WHITE, bg));
     status_icons(37, 1, bg, CL_GB3, CL_LINE);
@@ -2764,8 +2778,11 @@ static void draw_xmb(void) {
         if (x < 1 || x > 39) continue;
         int s = (i == cat);
         osd_put(x, 3, cats[i].icon, AT(s ? CL_WHITE : CL_GREY, bg));
-        if (s) osd_text(x - (int)strlen(cats[i].name) / 2 + 1 > 0 ? x - (int)strlen(cats[i].name) / 2 : 0, 4,
-                        cats[i].name, AT(focus == 0 ? CL_WHITE : CL_LIGHT, bg));
+        if (s) {
+            const char *name = menu_text(cats[i].name);
+            int start = x - (int)strlen(name) / 2;
+            osd_text(start > 0 ? start : 0, 4, name, AT(focus == 0 ? CL_WHITE : CL_LIGHT, bg));
+        }
     }
     if (page != cats[cat].page) osd_text(cx + 2, 6, title_now(tb, sizeof tb), AT(CL_LIGHT, bg));
     static const lstyle_t st = { CL_NAVY, CL_GREY, CL_WHITE, CL_GREY, CL_WHITE, CL_GREY, CL_WHITE, CL_GREY, CL_BLUE, 1, 0, 0 };
@@ -2825,7 +2842,7 @@ static const char *term_path(char *buf, int n) {
     if (page == P_MAIN) sfmt(buf, n, "~");
     else if (page == P_BROWSER && !flash_browser) sfmt(buf, n, "/sd%s", strcmp(cur_dir, "/") ? cur_dir : "");
     else {
-        lowcase(t, page_title, sizeof t);
+        lowcase(t, localized_page_title(), sizeof t);
         for (char *p = t; *p; p++) if (*p == ' ') *p = '-';
         sfmt(buf, n, "~/%s", t);
     }
@@ -2904,7 +2921,7 @@ static void lcd_list(int x0, int y0, int w, int rows, const lcdst_t *st, int sho
         lcd_textn(lx, y, s ? marquee(lab, lw) : lab, lw, AT(s ? st->sel_fg : st->fg, tb));
         if (vl) lcd_text(xr - vl, y, v, AT(s ? st->val_sel : st->val, tb));
     }
-    if (!nitems) lcd_text(x0 + 1, y0, page == P_BROWSER ? "No games" : "Empty", AT(st->val, st->bg));
+    if (!nitems) lcd_text(x0 + 1, y0, menu_text(page == P_BROWSER ? "No games" : "Empty"), AT(st->val, st->bg));
 }
 
 // y of the selected row in the last lcd_list
@@ -2918,8 +2935,10 @@ static void lcd_footer(int x0, int w, int y, uint8_t bg, uint8_t vcol, uint8_t h
     if (show && cursor < nitems) {
         item_t *it = &items[cursor];
         opt = it->id == I_OPT;
-        if (opt) sfmt(b, sizeof b, "%c %s %c", G_CHEV_L, it->opts[*it->val], G_CHEV_R);
-        else if (it->value[0] && it->id != I_INFO && !(it->value[0] == G_CHEV_R && !it->value[1])) sfmt(b, sizeof b, "%s", it->value);
+        if (opt || (it->value[0] && it->id != I_INFO && !(it->value[0] == G_CHEV_R && !it->value[1]))) {
+            char value[44];
+            sfmt(b, sizeof b, "%s", item_value(it, 1, value, sizeof value));
+        }
         else sfmt(b, sizeof b, "%s", hint);
     } else sfmt(b, sizeof b, "%s", hint);
     if (caps == 1) upcase(b, b, sizeof b);
@@ -2931,8 +2950,8 @@ static void lcd_footer(int x0, int w, int y, uint8_t bg, uint8_t vcol, uint8_t h
 
 static const char *lcd_title(void) {
     if (page == P_MAIN) return "Open Pocket";
-    if (page == P_BROWSER) return flash_browser ? "Flash" : "SD Card";
-    return page_title;
+    if (page == P_BROWSER) return menu_text(flash_browser ? "Flash" : "SD Card");
+    return localized_page_title();
 }
 
 static void lcd_pocket(void) {
@@ -2963,7 +2982,7 @@ static void lcd_ozone(void) {
         if (s) lcd_put(0, y, G_THUMB | EXT, AT(CL_BLUE, b));
         lcd_put(1, y, cats[i].icon, AT(s ? CL_BLUE : CL_GREY, b));
     }
-    lcd_textn(4, 0, focus == 0 ? cats[cat].name : lcd_title(), 12, AT(focus == 0 ? CL_BLUE : CL_WHITE, bg));
+    lcd_textn(4, 0, focus == 0 ? menu_text(cats[cat].name) : lcd_title(), 12, AT(focus == 0 ? CL_BLUE : CL_WHITE, bg));
     static const lcdst_t st = { CL_SHADE, CL_WHITE, CL_LINE, CL_WHITE, CL_GREY, CL_BLUE, CL_BLUE, CL_BLUE,
                                 LS_BAR, 0, 0, 0, 1, G_CHEV_R, 0 };
     lcd_list(3, 1, 13, 10, &st, focus == 1);
@@ -2980,7 +2999,7 @@ static void lcd_xmb(void) {
     if (cat > 0) lcd_put(0, 2, G_CHEV_L, AT(CL_LINE, bg));
     lcd_put(1, 2, cats[cat].icon, AT(CL_WHITE, bg));
     for (int i = cat + 1, x = 4; i < ncats && x < 16; i++, x += 3) lcd_put(x, 2, cats[i].icon, AT(CL_GREY, bg));
-    lcd_textn(1, 3, cats[cat].name, 15, AT(focus == 0 ? CL_WHITE : CL_LIGHT, bg));
+    lcd_textn(1, 3, menu_text(cats[cat].name), 15, AT(focus == 0 ? CL_WHITE : CL_LIGHT, bg));
     if (page != cats[cat].page) lcd_textn(1, 4, lcd_title(), 15, AT(CL_GREY, bg));
     static const lcdst_t st = { CL_NAVY, CL_GREY, CL_BLUE, CL_WHITE, CL_GREY, CL_WHITE, CL_GREY, CL_WHITE,
                                 LS_TEXT, 0, 0, 1, 1, 0, 0 };
@@ -3126,13 +3145,13 @@ static void draw_aos(void) {
         if (th < 1) th = 1;
         for (int k = 0; k < th; k++) osd_put(x0 + w + 1, 1 + ty + k, G_THUMB | EXT, AT(CL_LIGHT, bg));
     }
-    if (!nitems) osd_text(x0 + 2, 1, page == P_BROWSER ? "No games in this folder" : "Empty", AT(CL_GREY, bg));
+    if (!nitems) osd_text(x0 + 2, 1, menu_text(page == P_BROWSER ? "No games in this folder" : "Empty"), AT(CL_GREY, bg));
     // status line
     const char *par = aos_parent();
     if (*par) {
         osd_put(x0, 22, G_BULLET, AT(CL_WHITE, bg));
         int x = osd_text(x0 + 2, 22, par, AT(CL_GREY, bg)) + 1;
-        osd_textn(x, 22, page == P_CHOICE ? ch_item.label : title_now(tb, sizeof tb), 34 - x, AT(CL_WHITE, bg));
+        osd_textn(x, 22, page == P_CHOICE ? menu_text(ch_item.label) : title_now(tb, sizeof tb), 34 - x, AT(CL_WHITE, bg));
     } else osd_fill(x0, 22, 2, G_HLINE, AT(CL_WHITE, bg));
     int xr = x0 + w + 1;
     if (nitems) { sfmt(tb, sizeof tb, "%c %d/%d", G_BULLET, cursor + 1, nitems); xr -= (int)strlen(tb); osd_text(xr, 22, tb, AT(CL_WHITE, bg)); }
@@ -3171,18 +3190,18 @@ static void lcd_aos(void) {
         if (th < 1) th = 1;
         for (int k = 0; k < th; k++) lcd_put(15, 1 + ty + k, G_THUMB | EXT, AT(CL_LIGHT, bg));
     }
-    if (!nitems) lcd_text(2, 1, page == P_BROWSER ? "No games" : "Empty", AT(CL_GREY, bg));
+    if (!nitems) lcd_text(2, 1, menu_text(page == P_BROWSER ? "No games" : "Empty"), AT(CL_GREY, bg));
     // status: the selected option's value, or where we are; position on the right
     if (nitems) sfmt(tb, sizeof tb, "%d/%d", cursor + 1, nitems); else tb[0] = 0;
     int rw = (int)strlen(tb), lw = 15 - rw;
     if (cursor < nitems && items[cursor].id == I_OPT) {
         char ob[44];
-        sfmt(ob, sizeof ob, "%c %s %c", G_CHEV_L, items[cursor].opts[*items[cursor].val], G_CHEV_R);
-        lcd_textn(1, 11, marquee(ob, lw - 2), lw - 2, AT(CL_WHITE, bg));
+        const char *value = item_value(&items[cursor], 1, ob, sizeof ob);
+        lcd_textn(1, 11, marquee(value, lw - 2), lw - 2, AT(CL_WHITE, bg));
     } else if (page == P_MAIN) lcd_fill(1, 11, 2, G_HLINE, AT(CL_WHITE, bg));
     else {
         lcd_put(1, 11, G_BULLET, AT(CL_WHITE, bg));
-        const char *t = page == P_CHOICE ? ch_item.label : lcd_title();
+        const char *t = page == P_CHOICE ? menu_text(ch_item.label) : lcd_title();
         lcd_textn(3, 11, marquee(t, lw - 4), lw - 4, AT(CL_GREY, bg));
     }
     lcd_text(15 - rw, 11, tb, AT(CL_WHITE, bg));
@@ -4039,6 +4058,7 @@ int main(void) {
         if (set.fast_boot > 1) set.fast_boot = 0;
         if (!set.mute_restore || set.mute_restore > 4) set.mute_restore = 4;
         if (set.demo > 1) set.demo = 0;
+        if (set.language > 1 || !(REG_ID & ID_CYRILLIC)) set.language = 0;
         if (set.skip_intro > 1) set.skip_intro = 0;
         if (set.library_sort >= 3) set.library_sort = 0;
         set.last_path[sizeof set.last_path - 1] = 0;

@@ -145,7 +145,7 @@ private fun renderCells(font: IntArray, rows: List<String>, cols: Int, w: Int, h
         val v = rows[cy].substring(cx * 4, cx * 4 + 4).toInt(16)
         val attr = v shr 8; val ch = v and 0xFF
         val fg = PAL[attr and 15]; val bg = PAL[attr shr 4]
-        val code = ch and 0x7F; val ext = ch and 0x80 != 0
+        val code = if (ch >= 0xA0) ch else ch and 0x7F; val ext = ch < 0xA0 && (ch and 0x80) != 0
         for (py in 0 until 10) {
             val fy = py - 1
             val bits = if (fy < 0 || fy > 7) (if (ext) font[code * 8 + (if (fy < 0) 0 else 7)] else 0) else font[code * 8 + fy]

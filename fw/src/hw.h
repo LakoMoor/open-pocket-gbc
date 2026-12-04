@@ -5,6 +5,7 @@
 
 #define IO(o)       (*(volatile uint32_t *)(0x02000000u + (o)))
 #define REG_ID      IO(0x00)
+#define ID_CYRILLIC (1u << 9)
 #define REG_IN      IO(0x04)   // inputs, see K_*
 #define REG_MS      IO(0x08)   // milliseconds since start
 #define REG_STAT    IO(0x0C)   // [0] GBC mode [1] double speed [2] cart RAM written (clears) [4:3] newest framebuffer

@@ -21,7 +21,7 @@ void osd_put(int x, int y, uint8_t ch, uint8_t attr) {
 int osd_textn(int x, int y, const char *s, int maxw, uint8_t attr) {
     while (*s && maxw-- > 0) {
         uint8_t c = (uint8_t)*s++;
-        if (c >= 0x80) c = '?';
+        if (c >= 0x80 && (c < 0xa0 || !(REG_ID & ID_CYRILLIC))) c = '?';
         osd_put(x++, y, c, attr);
     }
     return x;
@@ -70,7 +70,7 @@ void lcd_put(int x, int y, uint8_t ch, uint8_t attr) {
 int lcd_textn(int x, int y, const char *s, int maxw, uint8_t attr) {
     while (*s && x < LCD_W && maxw-- > 0) {
         uint8_t c = (uint8_t)*s++;
-        lcd_put(x++, y, c >= 0x80 ? '?' : c, attr);
+        lcd_put(x++, y, c >= 0x80 && (c < 0xa0 || !(REG_ID & ID_CYRILLIC)) ? '?' : c, attr);
     }
     return x;
 }

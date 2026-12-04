@@ -476,9 +476,9 @@ fb_writer #(.FB_BASE_W(FB_BASE_W)) u_fbw (
 
 // The two displays read the same glyphs on independent clocks. Infer one
 // dual-port block ROM for Full and one single-port ROM for Minimal.
-wire [9:0] lcd_font_addr, hdmi_font_addr;
+wire [10:0] lcd_font_addr, hdmi_font_addr;
 reg  [7:0] lcd_font_q, hdmi_font_q;
-(* ram_style = "block" *) reg [7:0] font_rom [0:1023];
+(* ram_style = "block" *) reg [7:0] font_rom [0:2047];
 initial $readmemh("rtl/video/font8x8.hex", font_rom);
 always @(posedge clk_sys) lcd_font_q <= font_rom[lcd_font_addr];
 `ifndef MINIMAL

@@ -38,7 +38,7 @@ module lcd_st7735 #(
     // one cycle latency; char bit 7 repeats the top / bottom glyph row into the padding
     output reg  [8:0] txt_addr,
     input      [15:0] txt_q,
-    output      [9:0] font_addr,
+    output      [10:0] font_addr,
     input       [7:0] font_q,
 
     output reg        lcd_scl,
@@ -284,9 +284,9 @@ end
 always @(posedge clk) begin
     q_hi <= fb_hi[rd_a];
     q_lo <= fb_lo[rd_a];
-    fext <= txt_q[7];
+    fext <= txt_q[7] && txt_q[7:0] < 8'ha0;
 end
-assign font_addr = {txt_q[6:0], fy_d};
+assign font_addr = {txt_q[7:0] >= 8'ha0 ? txt_q[7:0] : {1'b0, txt_q[6:0]}, fy_d};
 
 reg  [8:0]  q_hi_d;
 reg  [3:0]  q_lo_d;

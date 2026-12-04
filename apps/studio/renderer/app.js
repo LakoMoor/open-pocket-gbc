@@ -156,7 +156,7 @@ function draw(canvas, rows, cols, top) {
   const g = canvas.getContext('2d'), img = g.createImageData(canvas.width, canvas.height);
   for (let cy = 0; cy < rows.length; cy++) for (let cx = 0; cx < cols; cx++) {
     const v = parseInt(rows[cy].substr(cx * 4, 4), 16), attr = v >> 8, ch = v & 0xFF;
-    const fg = PAL[attr & 15], bg = PAL[attr >> 4], code = ch & 0x7F, ext = ch & 0x80;
+    const fg = PAL[attr & 15], bg = PAL[attr >> 4], code = ch >= 0xa0 ? ch : ch & 0x7F, ext = ch < 0xa0 && (ch & 0x80);
     for (let py = 0; py < 10; py++) {
       const fy = py - 1;
       const bits = fy < 0 || fy > 7 ? (ext ? font[code * 8 + (fy < 0 ? 0 : 7)] : 0) : font[code * 8 + fy];
@@ -223,7 +223,7 @@ S.on('scr', list => {
 function liveDrawCells(img, w, h, cells, cols, rows, ox, oy, sc) {
   const d = img.data;
   for (let cy = 0; cy < rows; cy++) for (let cx = 0; cx < cols; cx++) {
-    const v = cells[cy * cols + cx], attr = v >> 8, ch = v & 0xFF, code = ch & 0x7F, ext = ch & 0x80;
+    const v = cells[cy * cols + cx], attr = v >> 8, ch = v & 0xFF, code = ch >= 0xa0 ? ch : ch & 0x7F, ext = ch < 0xa0 && (ch & 0x80);
     for (let py = 0; py < 10; py++) {
       const fy = py - 1;
       const bits = fy < 0 || fy > 7 ? (ext ? font[code * 8 + (fy < 0 ? 0 : 7)] : 0) : font[code * 8 + fy];

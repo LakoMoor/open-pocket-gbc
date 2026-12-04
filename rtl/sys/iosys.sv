@@ -211,9 +211,9 @@ assign movie_buttons = 0;
 // REG_ID [15:0]: bit 0 base, bit 1 stream engine, bit 2 USB audio, bit 3 MINIMAL (no HDMI, link,
 // LEDs, cartridge port or USB audio)
 `ifdef MINIMAL
-localparam IO_VERSION = 16'h0079 | IO_ENGINE | IO_PALETTE | IO_MOVIES; // bit 4: image stream, bit 5: AV controls, bit 6: APU status
+localparam IO_VERSION = 16'h0279 | IO_ENGINE | IO_PALETTE | IO_MOVIES; // bit 4: image stream, bit 5: AV controls, bit 6: APU status
 `else
-localparam IO_VERSION = 16'h0075 | IO_ENGINE | IO_PALETTE | IO_MOVIES;
+localparam IO_VERSION = 16'h0275 | IO_ENGINE | IO_PALETTE | IO_MOVIES;
 `endif
 
 // ------------------------------------------------------------ USB audio

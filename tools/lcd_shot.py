@@ -40,7 +40,7 @@ def render(cells, scale, osd=False):
             v = cells[cy][cx]
             attr, ch = v >> 8, v & 0xFF
             fg, bg = PAL[attr & 15], PAL[attr >> 4]
-            ext, code = ch & 0x80, ch & 0x7F
+            ext, code = (ch < 0xa0 and ch & 0x80), (ch if ch >= 0xa0 else ch & 0x7f)
             for py in range(10):
                 fy = py - 1
                 if fy < 0 or fy > 7:
