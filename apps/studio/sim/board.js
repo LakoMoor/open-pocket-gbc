@@ -55,6 +55,7 @@ class SdCard {
   xfer(b) {
     if (!this.img || !this.cs) return 0xff;
     if (this.state === 'wtoken') {                       // waiting for a data token
+      if (this.q.length) return this.q.shift();          // command or previous block response comes first
       if (b === 0xfe || b === 0xfc) { this.state = 'wdata'; this.buf = []; return 0xff; }
       if (b === 0xfd) { this.state = 'idle'; this.q.push(0x00, 0xff); return 0xff; }
       return 0xff;

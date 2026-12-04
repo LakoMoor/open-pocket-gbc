@@ -72,6 +72,9 @@ module iosys #(
     output reg [31:0] ctrl,
     output reg [31:0] cfg,
     output     [59:0] custom_palette,
+    input             movie_ready,
+    output            movie_advance,
+    output      [7:0] movie_buttons,
     output reg [31:0] beep,         // menu sound: [11:0] half period in 4 us steps, [27:16] length in ms
 
     output reg        ioctl_wr,
@@ -196,12 +199,21 @@ assign custom_palette = palette;
 localparam IO_PALETTE = 16'h0000;
 assign custom_palette = 60'd0;
 `endif
+`ifdef INPUT_MOVIES
+localparam IO_MOVIES = 16'h0100;
+assign movie_advance = fire && is_io && is_wr && reg_a == 6'h21;
+assign movie_buttons = mem_wdata[7:0];
+`else
+localparam IO_MOVIES = 16'h0000;
+assign movie_advance = 0;
+assign movie_buttons = 0;
+`endif
 // REG_ID [15:0]: bit 0 base, bit 1 stream engine, bit 2 USB audio, bit 3 MINIMAL (no HDMI, link,
 // LEDs, cartridge port or USB audio)
 `ifdef MINIMAL
-localparam IO_VERSION = 16'h0079 | IO_ENGINE | IO_PALETTE; // bit 4: image stream, bit 5: AV controls, bit 6: APU status
+localparam IO_VERSION = 16'h0079 | IO_ENGINE | IO_PALETTE | IO_MOVIES; // bit 4: image stream, bit 5: AV controls, bit 6: APU status
 `else
-localparam IO_VERSION = 16'h0075 | IO_ENGINE | IO_PALETTE;
+localparam IO_VERSION = 16'h0075 | IO_ENGINE | IO_PALETTE | IO_MOVIES;
 `endif
 
 // ------------------------------------------------------------ USB audio
@@ -313,6 +325,9 @@ always @* begin
             6'h01: mem_rdata = {16'd0, in_q};
             6'h02: mem_rdata = ms;
             6'h03: mem_rdata = {frames, 6'd0, stat_apu, remote, stat_buf, dirty, stat_2x, stat_gbc};
+`ifdef INPUT_MOVIES
+            6'h21: mem_rdata = {31'd0, movie_ready};
+`endif
             6'h19: mem_rdata = {29'd0, gpio_in};
             6'h1A: mem_rdata = {20'd0, rx_new, 3'd0, rx_byte};
             6'h1B: mem_ready = ~se_own;

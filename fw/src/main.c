@@ -1996,7 +1996,7 @@ enum {
     I_PG_RECENT, I_RECENT, I_SHOT, I_PG_CHEATS, I_CHEAT, I_CHEAT_ADD, I_CHEAT_TOGGLE, I_CHEAT_EDIT,
     I_CHEAT_DEL, I_COPY_FLASH, I_FL_PLAY, I_FL_DEL, I_PG_UPDATE, I_UPD_FW, I_UPD_FPGA, I_UPD_GO,
     I_PG_TOOLS, I_PRINTER, I_LASTPRINT, I_GALLERY, I_GDIR, I_GPHOTO, I_GUP, I_SOUND_TEST, I_DISPLAY_TEST,
-    I_FAVORITES, I_RECENT_PLAY, I_PIN, I_RANDOM, I_PALETTE_LOAD
+    I_FAVORITES, I_RECENT_PLAY, I_PIN, I_RANDOM, I_PALETTE_LOAD, I_MOVIE_RECORD, I_MOVIE_PLAY
 };
 
 typedef struct {
@@ -2154,6 +2154,7 @@ static void build_browser(void) {
 
 // ---------------------------------------------------------------- page builders
 #include "gallery.inc"
+#include "movie.inc"
 // choices of one setting as their own page (Analogue OS theme)
 static item_t ch_item;                  // copy of the setting's item
 static int    ch_ret_page, ch_ret_cursor;
@@ -2162,6 +2163,10 @@ static char   ch_parent[48];
 // game items shared by the main page and the Game page
 static void add_game_extras(void) {
     add_opt(G_PLAY, "Game Speed", "Holding R on a DualShock temporarily doubles speed.", &speed_mode, av_controls() ? 3 : 2, o_speed);
+    if (movie_available()) {
+        add(I_MOVIE_RECORD, G_PLAY, "Record Input Movie", "Restart this ROM and capture input per frame to SD. S1 stops.");
+        add(I_MOVIE_PLAY, G_PLAY, "Play Input Movie", "Restart this ROM and play its latest capture from SD. S1 stops.");
+    }
     item_t *it = add(I_SHOT, G_DISPLAY, "Screenshot", "Save the picture as a BMP in /Screenshots on the SD card.");
     if (shot_msg[0]) strncpy(it->value, shot_msg, sizeof it->value - 1);
     it = add(I_PG_CHEATS, G_STAR, "Cheats", "Game Genie codes for this game.");
@@ -3482,6 +3487,8 @@ static int activate(item_t *it, int dir) {
         break;
     }
     case I_DISPLAY_TEST: display_test(); break;
+    case I_MOVIE_RECORD: movie_run(0); break;
+    case I_MOVIE_PLAY: movie_run(1); break;
     case I_PALETTE_LOAD:
         if (sd_mounted) custom_palette_load(); else sd_mount();
         message_screen(custom_palette_ready ? "Palette loaded" : "Palette unavailable", "/Palette.opal");

@@ -44,6 +44,7 @@ rtl/hdmi/serializer.sv
 rtl/hdmi/source_product_description_info_frame.sv
 rtl/hdmi/tmds_channel.sv
 rtl/sys/ce_gen.sv
+rtl/sys/input_movie.sv
 rtl/sys/sdram_ctrl.sv
 rtl/sys/fb_writer.sv
 rtl/sys/memsys.sv

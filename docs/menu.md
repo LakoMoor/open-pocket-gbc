@@ -94,6 +94,21 @@ python3 tools/make_palette.py Palette.opal F0F2DB A9B68A 52604B 1C2421
 
 All settings are stored in the SPI flash at 0x7FF000 when the menu closes.
 
+## Input movies
+
+Build with `DEFS="-D INPUT_MOVIES"`. Load a 32 KiB ROM-only game, then use **Game → Record Input Movie** or **Play Input Movie**. Each action resets the game and samples or applies one input byte per 70,224 core ticks. Press **S1** or send **MENU** over USB to stop. A movie can contain up to 32,768 frames. Playback uses the highest numbered recording for the loaded ROM in `/Movies` and checks its contents, game model and fast-boot setting.
+
+This first version supports plain ROMs and excludes active cheats, cartridge RAM and a configured link/printer. Each run starts with a warm reset. For repeatable behavior, use games that initialize the memory they use. Input movies leave the game at the final completed frame when the menu returns.
+
+On a Mac or PC, decode a recorded file or create one from a text script:
+
+```sh
+python3 tools/input_movie.py decode Movies/12345678-00.opm > inputs.txt
+python3 tools/input_movie.py encode game.gb inputs.txt --dir Movies --slot 1
+```
+
+The script uses one line per frame with `A B S T R L U D` for A, B, Select, Start, Right, Left, Up and Down. A dot means no buttons. Use the same game model and fast-boot option on the board as in the file.
+
 ## Photo gallery (1.9.2)
 
 Tools → **Screenshots** opens `/Screenshots`, **Print Album** opens `/Prints`, and **Photos on SD** browses the card's folders for pictures. Folders sort before BMP files. Open a photo with A. A switches between Fit and actual size, arrows pan an actual-size image, and B / Start returns to the album. Long printer pages initially open at actual size so their text stays readable. Empty folders, missing SD cards and unsupported/corrupt files show a message.

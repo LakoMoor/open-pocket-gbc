@@ -162,6 +162,8 @@ wire        uart_menu, uart_reset, uart_seen;
 wire  [7:0] uart_byte;
 wire [31:0] ctrl, cfg;
 wire [59:0] custom_palette;
+wire        movie_ready, movie_advance;
+wire  [7:0] movie_next_buttons;
 wire image_we, image_first;
 wire [14:0] image_pixel;
 wire image_mode = ctrl[20];
@@ -228,6 +230,7 @@ iosys #(.CLK_HZ(33_750_000)) u_io (
     .frame_tick(lcd_vs_rise), .stat_gbc(isGBC), .stat_2x(speed), .stat_buf(fb_newest), .stat_apu(audio_channels),
     .uart_seen(uart_seen), .uart_byte(uart_byte), .aud_smp(aud_smp), .aud_mono8(aud_mono8), .uart_div(uart_div), .gpio_in({chg, led[1], led[0]}), .gpio_out(gpio_out), .cram_wr(cram_wr & ~gb_reset),
     .ctrl(ctrl), .cfg(cfg), .custom_palette(custom_palette), .beep(beep),
+    .movie_ready(movie_ready), .movie_advance(movie_advance), .movie_buttons(movie_next_buttons),
     .ioctl_wr(ioctl_wr), .ioctl_addr(ioctl_addr), .ioctl_dout(ioctl_dout),
     .osd_we(osd_we), .osd_addr(osd_waddr), .osd_data(osd_wdata),
     .txt_we(txt_we), .txt_addr(txt_waddr), .txt_data(txt_wdata),
@@ -304,7 +307,26 @@ wire [11:0] game_btn  = swap_ab ? {game_btn0[11:10], game_btn0[1], game_btn0[0],
 
 // ================================================================ Game Boy
 wire ce, ce_n, ce_2x, paused;
-ce_gen u_ce (.clk_sys(clk_sys), .pause(core_pause & ~gb_reset), .fast(fast_fwd & ~gb_reset), .slow(ctrl[21] & ~gb_reset), .ce(ce), .ce_n(ce_n), .ce_2x(ce_2x), .paused(paused));
+wire movie_enable, movie_hold;
+wire [7:0] movie_buttons;
+`ifdef INPUT_MOVIES
+assign movie_enable = ctrl[23] & ~sys_rst;
+input_movie u_movie (
+    .clk(clk_sys), .enable(movie_enable), .core_reset(gb_reset), .ce(ce),
+    .advance(movie_advance), .next_buttons(movie_next_buttons),
+    .buttons(movie_buttons), .ready(movie_ready), .hold(movie_hold)
+);
+`else
+assign movie_enable = 0;
+assign movie_hold = 0;
+assign movie_ready = 0;
+assign movie_buttons = 0;
+`endif
+ce_gen u_ce (
+    .clk_sys(clk_sys), .pause((core_pause | movie_hold) & ~gb_reset),
+    .fast(fast_fwd & ~gb_reset & ~movie_enable), .slow(ctrl[21] & ~gb_reset & ~movie_enable),
+    .ce(ce), .ce_n(ce_n), .ce_2x(ce_2x), .paused(paused)
+);
 
 // reset: power-on, loading, menu "reset game" (stretched)
 wire gb_reset = sys_rst | ~sdram_ready | loading | core_rst;
@@ -327,10 +349,11 @@ wire [63:0] ss_ext_din, ss_ext_dout;
 wire  [9:0] ss_ext_adr;
 wire        ss_ext_wren, ss_ext_rst;
 
-wire btn_a = game_btn[8] | game_btn[9];
-wire btn_b = game_btn[0] | game_btn[1];
-wire [3:0] joy_dir     = ~{game_btn[5], game_btn[4], game_btn[6], game_btn[7]} | {4{joy_p54[0]}};
-wire [3:0] joy_buttons = ~{game_btn[3], game_btn[2], btn_b, btn_a} | {4{joy_p54[1]}};
+wire [7:0] live_joy = {game_btn[5], game_btn[4], game_btn[6], game_btn[7],
+                       game_btn[3], game_btn[2], game_btn[0] | game_btn[1], game_btn[8] | game_btn[9]};
+wire [7:0] joy_keys = movie_enable ? movie_buttons : live_joy;
+wire [3:0] joy_dir     = ~joy_keys[7:4] | {4{joy_p54[0]}};
+wire [3:0] joy_buttons = ~joy_keys[3:0] | {4{joy_p54[1]}};
 wire [3:0] joy_din = joy_dir & joy_buttons;
 
 `ifndef NO_CORE
@@ -532,7 +555,7 @@ audio_out #(.LAST_TICK(10'd703)) u_audio (
 `else
 audio_out u_audio (
 `endif
-    .clk(clk_sys), .ce(ce), .mute(gb_reset | paused),
+    .clk(clk_sys), .ce(ce), .mute(gb_reset | (paused & ~movie_enable)),
     .in_l(audio_l), .in_r(audio_r), .stereo(cfg[21:20]), .volume(volume),
     .clk_audio(clk_audio), .out_l(aud_gl), .out_r(aud_gr), .smp(aud_smp), .mono8(aud_mono8)
 );
