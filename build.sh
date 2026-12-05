@@ -33,6 +33,10 @@ else
   SL="--compat vcs --allow-use-before-declare --relax-enum-conversions --allow-merging-ansi-ports --allow-dup-initial-drivers --ignore-assertions"
   GHDL_NETLISTS=""
   [ "$TOP" = gbc_top ] && GHDL_NETLISTS="read_verilog -overwrite rtl/gen/GBse.v rtl/gen/gbc_snd.v;"
+  if [ "$TOP" = gbc_top ] && [[ " ${DEFS:-} " =~ [[:space:]](-D[[:space:]]*SAVESTATES)([[:space:]]|=) ]]; then
+    bash tools/gen_vhdl.sh --savestates "$OUT"
+    GHDL_NETLISTS+=" read_verilog -overwrite \"$OUT/gb_savestates.v\";"
+  fi
   yosys -q -l "$OUT/yosys.log" -m slang -p "
     read_slang $SL --top $TOP -D SYNTHESIS ${DEFS:-} -I rtl/gb -I rtl/sys $SRCS;
     $GHDL_NETLISTS

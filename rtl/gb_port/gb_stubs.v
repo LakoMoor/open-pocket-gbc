@@ -1,5 +1,5 @@
 // Replacements for MiSTer-only parts of the Gameboy core.
-// Savestates, rewind and cheat codes are not used on Tang Nano 20K.
+// The memory and capture controller are available in experimental SAVESTATES builds.
 
 // The state bus reads live core registers and stages restored values separately.
 module eReg_SavestateV #(
@@ -40,6 +40,15 @@ endmodule
 
 // Savestate controller: only passes reset through.
 // BUS_rst follows reset so the GHDL-converted CPU/APU registers load their defaults.
+`ifdef SAVESTATES
+`ifdef SYNTHESIS
+`define DECLARE_STATE_STUB
+(* blackbox *)
+`endif
+`else
+`define DECLARE_STATE_STUB
+`endif
+`ifdef DECLARE_STATE_STUB
 module gb_savestates (
     input             clk,
     input             reset_in,
@@ -79,6 +88,7 @@ module gb_savestates (
     output      [7:0] bus_out_be,
     input             bus_out_done
 );
+`ifndef SAVESTATES
     initial reset_out = 1'b1;
     always @(posedge clk) reset_out <= reset_in;
 
@@ -100,7 +110,10 @@ module gb_savestates (
     assign bus_out_rnw       = 1'b1;
     assign bus_out_ena       = 1'b0;
     assign bus_out_be        = 8'd0;
+`endif
 endmodule
+`undef DECLARE_STATE_STUB
+`endif
 
 module gb_statemanager #(
     parameter Softmap_SaveState_ADDR = 0,

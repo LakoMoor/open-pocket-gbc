@@ -804,6 +804,7 @@ video video (
 	.extra_spr_en( extra_spr_en  ),
 	.extra_wait  ( (isGBC & hdma_rd) | dma_rd | sel_vram ),
    
+   .Savestate_OAMActive       (savestate_ovr),
    .Savestate_OAMRAMAddr      (Savestate_RAMAddr[7:0]),
    .Savestate_OAMRAMRWrEn     (Savestate_RAMRWrEn[2]),
    .Savestate_OAMRAMWriteData (Savestate_RAMWriteData[7:0]),
@@ -833,7 +834,7 @@ wire [12:0] vram_addr = video_rd?video_addr:(hdma_rd&&isGBC)?hdma_target_addr[12
 
 wire [7:0] Savestate_RAMReadData_VRAM0, Savestate_RAMReadData_VRAM1;
 
-dpram #(13) vram0 (
+dpram #(.addr_width(13), .shared_snapshot_port(1)) vram0 (
 	.clock_a   (clk_sys  ), .clken_a (ce_cpu),
 	.address_a (vram_addr),
 	.wren_a    (vram_wren),
@@ -841,6 +842,7 @@ dpram #(13) vram0 (
 	.q_a       (vram_do  ),
 	
 	.clock_b   (clk_sys),
+	.clken_b   (savestate_ovr),
 	.address_b (Savestate_RAMAddr[12:0]),
 	.wren_b    (Savestate_RAMRWrEn[1] & !Savestate_RAMAddr[13]),
 	.data_b    (Savestate_RAMWriteData[7:0]),
@@ -848,7 +850,7 @@ dpram #(13) vram0 (
 );
 
 //separate 8k for vbank1 for gbc because of BG reads
-dpram #(13) vram1 (
+dpram #(.addr_width(13), .shared_snapshot_port(1)) vram1 (
 	.clock_a   (clk_sys   ), .clken_a (ce_cpu),
 	.address_a (vram_addr ),
 	.wren_a    (vram1_wren),
@@ -856,13 +858,16 @@ dpram #(13) vram1 (
 	.q_a       (vram1_do  ),
 	
 	.clock_b   (clk_sys),
+	.clken_b   (savestate_ovr),
 	.address_b (Savestate_RAMAddr[12:0]),
 	.wren_b    (Savestate_RAMRWrEn[1] & Savestate_RAMAddr[13]),
 	.data_b    (Savestate_RAMWriteData[7:0]),
 	.q_b       (Savestate_RAMReadData_VRAM1)
 );
 
-assign Savestate_RAMReadData_VRAM = Savestate_RAMAddr[13] ? Savestate_RAMReadData_VRAM1 : Savestate_RAMReadData_VRAM0;
+reg state_vram_bank;
+always @(posedge clk_sys) state_vram_bank <= Savestate_RAMAddr[13];
+assign Savestate_RAMReadData_VRAM = state_vram_bank ? Savestate_RAMReadData_VRAM1 : Savestate_RAMReadData_VRAM0;
 
 //GBC VRAM banking
 
@@ -928,6 +933,7 @@ dpram_blk #(7) zpram (
 	.q_a       (zpram_do     ),
 	
 	.clock_b   (clk_sys),
+	.clken_b   (savestate_ovr),
 	.address_b (Savestate_RAMAddr[6:0]),
 	.wren_b    (Savestate_RAMRWrEn[3]),
 	.data_b    (Savestate_RAMWriteData[7:0]),
@@ -955,7 +961,7 @@ wire [2:0] wram_bank_o = (!wram_bank ? 3'd1 : wram_bank);
 wire [14:0] wram_addr = (wram_addr_i[12]) ? { wram_bank_o, wram_addr_i[11:0] }  // bank 1-7 $D000-DFFF
                                           : {        3'd0, wram_addr_i[11:0] }; // bank 0   $C000-CFFF
 
-dpram #(15) wram (
+dpram #(.addr_width(15), .shared_snapshot_port(1)) wram (
 	.clock_a   (clk_sys), .clken_a (ce_cpu),
 	.address_a (wram_addr),
 	.wren_a    (wram_wren),
@@ -963,6 +969,7 @@ dpram #(15) wram (
 	.q_a       (wram_do),
 	
 	.clock_b   (clk_sys),
+	.clken_b   (savestate_ovr),
 	.address_b (Savestate_RAMAddr[14:0]),
 	.wren_b    (Savestate_RAMRWrEn[0]),
 	.data_b    (Savestate_RAMWriteData[7:0]),
@@ -1159,7 +1166,7 @@ gb_savestates gb_savestates (
    
    .cart_ram_size          (cart_ram_size),
    
-   .lcd_vsync              (lcd_vsync),
+   .lcd_vsync              (lcd_vsync | ~lcd_on),
    
    .BUS_Din                (SaveStateBus_Din), 
    .BUS_Adr                (SaveStateBus_Adr), 

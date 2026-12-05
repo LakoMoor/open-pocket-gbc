@@ -152,6 +152,8 @@ begin
             when x"01"  => savetypes(4) <=   2048; -- 2   KByte
             when x"02"  => savetypes(4) <=   8192; -- 8   KByte
             when x"03"  => savetypes(4) <=  32768; -- 32  KByte
+            when x"05"  => savetypes(4) <=  65536; -- 64  KByte
+            when x"FF"  => savetypes(4) <=      0; -- no cartridge RAM
             when others => savetypes(4) <= 131072; -- 128 KByte 
          end case;
 
@@ -221,16 +223,20 @@ begin
             
             when SAVEMEMORY_NEXT =>
                if (savetype_counter < SAVETYPESCOUNT) then
-                  if (memory_is_slow = '1') then
-                     state        <= SAVEMEMORY_READ;
+                  if (savetypes(savetype_counter) = 0) then
+                     savetype_counter <= savetype_counter + 1;
                   else
-                     state        <= SAVEMEMORY_FIRST;
+                     if (memory_is_slow = '1') then
+                        state     <= SAVEMEMORY_READ;
+                     else
+                        state     <= SAVEMEMORY_FIRST;
+                     end if;
+                     bytecounter  <= 0;
+                     count        <= 8;
+                     maxcount     <= savetypes(savetype_counter);
+                     Save_RAMAddr <= (others => '0');
+                     Save_RAMRdEn(savetype_counter) <= '1';
                   end if;
-                  bytecounter  <= 0;
-                  count        <= 8;
-                  maxcount     <= savetypes(savetype_counter);
-                  Save_RAMAddr <= (others => '0');
-                  Save_RAMRdEn(savetype_counter) <= '1';
                else
                   state          <= SAVESIZEAMOUNT;
                   bus_out_Adr    <= std_logic_vector(to_unsigned(savestate_address, 26));
@@ -346,13 +352,17 @@ begin
             
             when LOADMEMORY_NEXT =>
                if (savetype_counter < SAVETYPESCOUNT) then
-                  state          <= LOADMEMORY_READ;
-                  count          <= 8;
-                  maxcount       <= savetypes(savetype_counter);
-                  Save_RAMAddr   <= (others => '0');
-                  RAMAddrNext    <= (others => '0');
-                  bytecounter    <= 0;
-                  bus_out_ena    <= '1';
+                  if (savetypes(savetype_counter) = 0) then
+                     savetype_counter <= savetype_counter + 1;
+                  else
+                     state          <= LOADMEMORY_READ;
+                     count          <= 8;
+                     maxcount       <= savetypes(savetype_counter);
+                     Save_RAMAddr   <= (others => '0');
+                     RAMAddrNext    <= (others => '0');
+                     bytecounter    <= 0;
+                     bus_out_ena    <= '1';
+                  end if;
                else
                   state             <= LOAD_FINISH;
                   reset_out         <= '1';

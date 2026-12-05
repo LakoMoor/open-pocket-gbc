@@ -70,6 +70,7 @@ module sprites (
 	output spr_extra_prio,
    
    // savestates
+   input Savestate_OAMActive,
    input [7:0] Savestate_OAMRAMAddr,     
    input       Savestate_OAMRAMRWrEn,    
    input [7:0] Savestate_OAMRAMWriteData,
@@ -101,7 +102,7 @@ assign oam_do = ~valid_oam_addr ? 8'd0 : (oam_addr_in[0] ? oam_h_q : oam_l_q);
 
 wire [7:0] Savestate_OAMRAMReadDataL, Savestate_OAMRAMReadDataH;
 
-dpram #(7,8) oam_data_l (
+dpram #(.addr_width(7), .shared_snapshot_port(1)) oam_data_l (
 	.clock_a   (clk      ),
 	.address_a (oam_addr[7:1]),
 	.wren_a    (ce_cpu && oam_wr && valid_oam_addr && ~oam_addr_in[0]),
@@ -109,13 +110,14 @@ dpram #(7,8) oam_data_l (
 	.q_a       (oam_l_q  ),
 	
 	.clock_b   (clk),
+	.clken_b   (Savestate_OAMActive),
 	.address_b (Savestate_OAMRAMAddr[7:1]),
 	.wren_b    (Savestate_OAMRAMRWrEn & ~Savestate_OAMRAMAddr[0]),
 	.data_b    (Savestate_OAMRAMWriteData),
 	.q_b       (Savestate_OAMRAMReadDataL)
 );
 
-dpram #(7,8) oam_data_h (
+dpram #(.addr_width(7), .shared_snapshot_port(1)) oam_data_h (
 	.clock_a   (clk      ),
 	.address_a (oam_addr[7:1] ),
 	.wren_a    (ce_cpu && oam_wr && valid_oam_addr && oam_addr_in[0]),
@@ -123,6 +125,7 @@ dpram #(7,8) oam_data_h (
 	.q_a       (oam_h_q  ),
 
 	.clock_b   (clk),
+	.clken_b   (Savestate_OAMActive),
 	.address_b (Savestate_OAMRAMAddr[7:1]),
 	.wren_b    (Savestate_OAMRAMRWrEn & Savestate_OAMRAMAddr[0]),
 	.data_b    (Savestate_OAMRAMWriteData),

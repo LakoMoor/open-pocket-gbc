@@ -3,7 +3,7 @@ module tb_state_memory;
     reg clk = 0;
     always #5 clk = ~clk;
 
-    reg en_a = 1, en_b = 1, we_a = 0, we_b = 0;
+    reg en_a = 1, en_b = 1, we_a = 0, we_b = 0, snapshot_owner = 0;
     reg [6:0] addr_a = 7'h2a, addr_b = 7'h57;
     reg [7:0] data_a = 8'h3c, data_b = 8'hc7;
     wire [7:0] q_a, q_b, blk_a, blk_b;
@@ -14,7 +14,7 @@ module tb_state_memory;
     );
     dpram_blk #(.addr_width(7)) block_ram (
         .clock_a(clk), .clken_a(en_a), .address_a(addr_a), .wren_a(we_a), .data_a(data_a), .q_a(blk_a),
-        .clock_b(clk), .clken_b(en_b), .address_b(addr_b), .wren_b(we_b), .data_b(data_b), .q_b(blk_b)
+        .clock_b(clk), .clken_b(snapshot_owner), .address_b(addr_b), .wren_b(we_b), .data_b(data_b), .q_b(blk_b)
     );
 
     reg [9:0] bus_addr = 10'd34;
@@ -33,8 +33,8 @@ module tb_state_memory;
     endtask
 
     task check_ram(input [7:0] expected_a, expected_b);
-        if ({q_a, q_b, blk_a, blk_b} !== {expected_a, expected_b, expected_a, expected_b})
-            $fatal(1, "RAM: expected A=%h B=%h, got %h %h and %h %h", expected_a, expected_b, q_a, q_b, blk_a, blk_b);
+        if ({q_a, q_b} !== {expected_a, expected_b})
+            $fatal(1, "RAM: expected A=%h B=%h, got %h %h", expected_a, expected_b, q_a, q_b);
     endtask
 
     initial begin
@@ -72,8 +72,24 @@ module tb_state_memory;
         tick();
         check_ram(8'hc7, 8'h3c);
         if (restored !== 8'h31) $fatal(1, "Reset must take priority over restore");
+
+        addr_a = 7'h2a;
+        addr_b = 7'h57;
+        snapshot_owner = 1;
+        en_a = 0;
+        we_b = 1;
+        tick();
+        if (blk_b !== 8'hc7) $fatal(1, "Shared block RAM did not accept the state write");
+        snapshot_owner = 0;
+        tick();
+        if (blk_a !== 8'h3c) $fatal(1, "Normal core reads must be refreshed before the first resumed CE");
+        en_a = 1;
+        addr_a = 7'h57;
+        tick();
+        if (blk_a !== 8'hc7) $fatal(1, "Core cannot see restored data");
 `else
         check_ram(8'h3c, 8'h00);
+        if ({blk_a, blk_b} !== 16'h3c00) $fatal(1, "Snapshot port must stay disabled by default");
         we_a = 0;
         addr_b = addr_a;
         bus_write = 1;

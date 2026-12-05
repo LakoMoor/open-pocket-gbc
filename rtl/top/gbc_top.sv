@@ -309,6 +309,10 @@ wire [11:0] game_btn  = swap_ab ? {game_btn0[11:10], game_btn0[1], game_btn0[0],
 wire ce, ce_n, ce_2x, paused;
 wire movie_enable, movie_hold;
 wire [7:0] movie_buttons;
+wire state_sleep;
+`ifndef SAVESTATES
+assign state_sleep = 1'b0;
+`endif
 `ifdef INPUT_MOVIES
 assign movie_enable = ctrl[23] & ~sys_rst;
 input_movie u_movie (
@@ -323,7 +327,7 @@ assign movie_ready = 0;
 assign movie_buttons = 0;
 `endif
 ce_gen u_ce (
-    .clk_sys(clk_sys), .pause((core_pause | movie_hold) & ~gb_reset),
+    .clk_sys(clk_sys), .pause((core_pause | movie_hold | state_sleep) & ~gb_reset),
     .fast(fast_fwd & ~gb_reset & ~movie_enable), .slow(ctrl[21] & ~gb_reset & ~movie_enable),
     .ce(ce), .ce_n(ce_n), .ce_2x(ce_2x), .paused(paused)
 );
@@ -383,7 +387,11 @@ gb u_gb (
     .sc_int_clock2(ser_int), .serial_clk_in(ser_clk_in), .serial_clk_out(ser_clk_out), .serial_data_in(ser_din), .serial_data_out(ser_dout),
     .increaseSSHeaderCount(1'b0), .cart_ram_size(cart_ram_size),
     .save_state(1'b0), .load_state(1'b0), .savestate_number(2'd0),
+`ifdef SAVESTATES
+    .sleep_savestate(state_sleep), .savestate_ovr(),
+`else
     .sleep_savestate(), .savestate_ovr(),
+`endif
     .SaveStateExt_Din(ss_ext_din), .SaveStateExt_Adr(ss_ext_adr), .SaveStateExt_wren(ss_ext_wren),
     .SaveStateExt_rst(ss_ext_rst), .SaveStateExt_Dout(ss_ext_dout), .SaveStateExt_load(),
     .Savestate_CRAMAddr(), .Savestate_CRAMRdEn(), .Savestate_CRAMRWrEn(), .Savestate_CRAMWriteData(),
@@ -439,6 +447,7 @@ cart_top u_cart (
 assign sdram_rd = 1'b1;
 `ifdef SAVESTATES
 assign {ss_ena, ss_rnw, ss_addr, ss_wdata, ss_be} = '0;
+assign state_sleep = 1'b0;
 `endif
 assign lcd_clkena = 0; assign lcd_on = 0; assign lcd_vsync = 0; assign lcd_data = 0; assign lcd_mode = 0;
 assign audio_l = 0; assign audio_r = 0; assign audio_channels = 0; assign isGBC_game = 0; assign cram_wr = 0; assign is_cram_addr = 0; assign mbc_addr = 0; assign cram_addr = 0; assign cart_di = 0; assign cart_rd = 0;
