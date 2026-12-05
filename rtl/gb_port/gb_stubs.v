@@ -19,16 +19,18 @@ module eReg_SavestateV #(
     output [upper:lower] Dout
 );
 `ifdef SAVESTATES
-    localparam [9:0] ADDRESS = 10'(Adr + index);
+    localparam integer ADDRESS_SUM = Adr + index;
+    localparam [9:0] ADDRESS = ADDRESS_SUM[9:0];
     reg [upper:lower] restore_data = def[upper:lower];
     wire selected = BUS_Adr == ADDRESS;
+    wire [63:0] live_data = {{(63-upper+lower){1'b0}}, Din};
 
     always @(posedge clk) begin
         if (BUS_rst) restore_data <= def[upper:lower];
         else if (selected && BUS_wren) restore_data <= BUS_Din[upper:lower];
     end
 
-    assign BUS_Dout = selected ? (64'(Din) << lower) : 64'd0;
+    assign BUS_Dout = selected ? (live_data << lower) : 64'd0;
     assign Dout = restore_data;
 `else
     assign BUS_Dout = 64'd0;

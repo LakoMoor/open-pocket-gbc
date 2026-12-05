@@ -1,5 +1,4 @@
-// Low-priority SDRAM clients: framebuffer writer queue, framebuffer line reader and
-// the I/O CPU (lowest priority). Includes the dual-clock line buffer read by the video output.
+// Low-priority SDRAM clients and the dual-clock line buffer read by the video output.
 module memsys #(
     parameter [20:0] FB_BASE_W = 21'h1C0000
 ) (
@@ -32,6 +31,17 @@ module memsys #(
     output            rv_ack,
     output            rv_rvalid,
 
+`ifdef SAVESTATES
+    // snapshot transfer, sharing the bus with the running firmware and display
+    input             state_req,
+    input             state_we,
+    input      [20:0] state_addr,
+    input      [31:0] state_wdata,
+    input       [3:0] state_be,
+    output            state_ack,
+    output            state_rvalid,
+`endif
+
     // line requests from the video domain (toggle + line number)
     input             line_req_tgl,
     input       [7:0] line_req_no,
@@ -48,8 +58,14 @@ reg [2:0] lr_sync;
 always @(posedge clk) lr_sync <= {lr_sync[1:0], line_req_tgl};
 wire line_start = lr_sync[2] ^ lr_sync[1];
 
-localparam C_NONE = 2'd0, C_RV = 2'd1, C_WQ = 2'd2, C_RD = 2'd3;
-reg [1:0] sel, sel_q;
+`ifdef SAVESTATES
+localparam CLIENT_BITS = 3;
+localparam [CLIENT_BITS-1:0] C_STATE = 4;
+`else
+localparam CLIENT_BITS = 2;
+`endif
+localparam [CLIENT_BITS-1:0] C_NONE = 0, C_RV = 1, C_WQ = 2, C_RD = 3;
+reg [CLIENT_BITS-1:0] sel, sel_q, rd_owner;
 reg [7:0]  rd_line;
 reg [6:0]  rd_issue, rd_ret;
 reg        rd_active;
@@ -73,10 +89,21 @@ end
 
 // ------------------------------------------------------------ arbitration
 wire rd_want = rd_active && rd_issue != 7'd80;
+`ifdef SAVESTATES
+reg state_was_last;
+always @(posedge clk) begin
+    if (reset) state_was_last <= 0;
+    else if (lp_ack && (sel_q == C_STATE || sel_q == C_RV))
+        state_was_last <= sel_q == C_STATE;
+end
+`endif
 always @* begin
     if (!wq_empty && wq_level >= 6'd16) sel = C_WQ;
     else if (rd_want)                   sel = C_RD;
     else if (!wq_empty)                 sel = C_WQ;
+`ifdef SAVESTATES
+    else if (state_req && (!rv_req || !state_was_last)) sel = C_STATE;
+`endif
     else if (rv_req)                    sel = C_RV;
     else                                sel = C_NONE;
 end
@@ -90,6 +117,14 @@ always @* begin
     case (sel)
         C_RV:    begin lp_addr = rv_addr; lp_wdata = rv_wdata; end
         C_WQ:    begin lp_addr = wq_addr; lp_wdata = wq_data; end
+`ifdef SAVESTATES
+        C_STATE: begin
+            lp_addr = state_addr;
+            lp_wdata = state_wdata;
+            lp_we = state_we;
+            lp_be = state_be;
+        end
+`endif
         default: begin lp_addr = FB_BASE_W | {5'd0, rd_buf, rd_base + rd_issue}; lp_wdata = 32'd0; end
     endcase
 end
@@ -99,7 +134,6 @@ end
 // Only one read is in flight at a time (the controller returns the data before it
 // accepts the next access), so the owner of the last accepted read gets lp_rvalid.
 reg       we_q;
-reg [1:0] rd_owner;
 always @(posedge clk) begin
     sel_q <= sel;
     we_q  <= lp_we;
@@ -109,6 +143,10 @@ end
 assign wq_pop    = lp_ack && sel_q == C_WQ;
 assign rv_ack    = lp_ack && sel_q == C_RV;
 assign rv_rvalid = lp_rvalid && rd_owner == C_RV;
+`ifdef SAVESTATES
+assign state_ack = lp_ack && sel_q == C_STATE;
+assign state_rvalid = lp_rvalid && rd_owner == C_STATE;
+`endif
 
 
 // ------------------------------------------------------------ line buffer

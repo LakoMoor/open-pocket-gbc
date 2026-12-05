@@ -46,6 +46,7 @@ rtl/hdmi/tmds_channel.sv
 rtl/sys/ce_gen.sv
 rtl/sys/input_movie.sv
 rtl/sys/sdram_ctrl.sv
+rtl/sys/state_sdram.sv
 rtl/sys/fb_writer.sv
 rtl/sys/memsys.sv
 rtl/rv/femtorv32_quark.v

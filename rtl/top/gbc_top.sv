@@ -348,6 +348,12 @@ wire  [7:0] cart_ram_size;
 wire [63:0] ss_ext_din, ss_ext_dout;
 wire  [9:0] ss_ext_adr;
 wire        ss_ext_wren, ss_ext_rst;
+`ifdef SAVESTATES
+wire        ss_ena, ss_rnw, ss_done;
+wire [25:0] ss_addr;
+wire [63:0] ss_wdata, ss_rdata;
+wire  [7:0] ss_be;
+`endif
 
 wire [7:0] live_joy = {game_btn[5], game_btn[4], game_btn[6], game_btn[7],
                        game_btn[3], game_btn[2], game_btn[0] | game_btn[1], game_btn[8] | game_btn[9]};
@@ -382,8 +388,13 @@ gb u_gb (
     .SaveStateExt_rst(ss_ext_rst), .SaveStateExt_Dout(ss_ext_dout), .SaveStateExt_load(),
     .Savestate_CRAMAddr(), .Savestate_CRAMRdEn(), .Savestate_CRAMRWrEn(), .Savestate_CRAMWriteData(),
     .Savestate_CRAMReadData(16'd0),
+`ifdef SAVESTATES
+    .SAVE_out_Din(ss_wdata), .SAVE_out_Dout(ss_rdata), .SAVE_out_Adr(ss_addr),
+    .SAVE_out_rnw(ss_rnw), .SAVE_out_ena(ss_ena), .SAVE_out_be(ss_be), .SAVE_out_done(ss_done),
+`else
     .SAVE_out_Din(), .SAVE_out_Dout(64'd0), .SAVE_out_Adr(), .SAVE_out_rnw(), .SAVE_out_ena(),
     .SAVE_out_be(), .SAVE_out_done(1'b0),
+`endif
     .savestate_sdram_busy(1'b0), .rewind_on(1'b0), .rewind_active(1'b0)
 );
 
@@ -426,6 +437,9 @@ cart_top u_cart (
 
 `else
 assign sdram_rd = 1'b1;
+`ifdef SAVESTATES
+assign {ss_ena, ss_rnw, ss_addr, ss_wdata, ss_be} = '0;
+`endif
 assign lcd_clkena = 0; assign lcd_on = 0; assign lcd_vsync = 0; assign lcd_data = 0; assign lcd_mode = 0;
 assign audio_l = 0; assign audio_r = 0; assign audio_channels = 0; assign isGBC_game = 0; assign cram_wr = 0; assign is_cram_addr = 0; assign mbc_addr = 0; assign cram_addr = 0; assign cart_di = 0; assign cart_rd = 0;
 `endif
@@ -504,6 +518,19 @@ assign lcd_bl = ~lcd_off & (bl_cnt[11:8] < lcd_bri | lcd_bri == 4'd15);
 
 wire  [7:0] lb_raddr;
 wire [31:0] lb_q;
+`ifdef SAVESTATES
+wire state_req, state_we, state_ack, state_rvalid;
+wire [20:0] state_addr;
+wire [31:0] state_wdata;
+wire  [3:0] state_be;
+state_sdram u_state_sdram (
+    .clk(clk_sys), .reset(sys_rst), .state_ena(ss_ena), .state_rnw(ss_rnw),
+    .state_addr(ss_addr), .state_wdata(ss_wdata), .state_be(ss_be),
+    .state_rdata(ss_rdata), .state_done(ss_done),
+    .mem_req(state_req), .mem_we(state_we), .mem_addr(state_addr), .mem_wdata(state_wdata),
+    .mem_be(state_be), .mem_ack(state_ack), .mem_rdata(lp_rdata), .mem_rvalid(state_rvalid)
+);
+`endif
 memsys #(.FB_BASE_W(FB_BASE_W)) u_mem (
     .clk(clk_sys), .reset(sys_rst),
     .lp_req(lp_req), .lp_ack(lp_ack), .lp_we(lp_we), .lp_addr(lp_addr), .lp_wdata(lp_wdata),
@@ -511,6 +538,10 @@ memsys #(.FB_BASE_W(FB_BASE_W)) u_mem (
     .wq_empty(wq_empty), .wq_addr(wq_addr), .wq_data(wq_data), .wq_level(wq_level), .wq_pop(wq_pop),
     .rv_req(rv_req), .rv_we(rv_we), .rv_addr(rv_addr), .rv_wdata(rv_wdata), .rv_be(rv_be),
     .rv_ack(rv_ack), .rv_rvalid(rv_rvalid),
+`ifdef SAVESTATES
+    .state_req(state_req), .state_we(state_we), .state_addr(state_addr),
+    .state_wdata(state_wdata), .state_be(state_be), .state_ack(state_ack), .state_rvalid(state_rvalid),
+`endif
     .line_req_tgl(line_req_tgl), .line_req_no(line_req_no), .rd_buf(rd_buf),
     .vclk(clk_p), .lb_raddr(lb_raddr), .lb_q(lb_q)
 );

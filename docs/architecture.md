@@ -55,12 +55,15 @@ The MiSTer core uses gated clocks (`clk_sys & ce`) for some memories. The port r
 |---|---|
 | `0x000000` | cartridge ROM (up to 6 MB) |
 | `0x600000` | cartridge RAM |
+| `0x620000` | input movie buffer |
+| `0x640000`–`0x6FFFFF` | reserved for savestate transfers |
 | `0x700000` | framebuffer: 3 × 160×144 × 16 bit (two pixels per word) |
 | `0x780000` | menu firmware: code, data, stack (copied from flash 0x100000 by the boot ROM) |
 
 **`sdram_ctrl`:**
 - Serves the core's cart accesses first. They are edge-triggered on the core's `sdram_rd` strobe, which leaves enough time inside one CPU cycle.
 - Low-priority accesses come from `memsys`: framebuffer writes, line reads for HDMI, and the menu CPU (lowest priority; only one read is in flight, so the read data goes back to whoever issued it). They are blocked while the CPU may start a cart access.
+- The optional savestate transport uses the same arbiter and alternates access with the menu CPU when both have a pending request. It splits each aligned 64-bit transfer into two 32-bit words and rejects addresses outside its reserved range.
 - Each access takes 5 clocks with auto-refresh.
 
 ## Video
