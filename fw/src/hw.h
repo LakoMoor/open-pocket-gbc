@@ -6,6 +6,7 @@
 #define IO(o)       (*(volatile uint32_t *)(0x02000000u + (o)))
 #define REG_ID      IO(0x00)
 #define ID_CYRILLIC (1u << 9)
+#define ID_STATES   (1u << 10)
 #define REG_IN      IO(0x04)   // inputs, see K_*
 #define REG_MS      IO(0x08)   // milliseconds since start
 #define REG_STAT    IO(0x0C)   // [0] GBC mode [1] double speed [2] cart RAM written (clears) [4:3] newest framebuffer
@@ -81,6 +82,7 @@
 #define C_IMAGE     (1u << 20)  // CPU picture stream to LCD; framebuffer shown as raw GBC RGB on HDMI
 #define REG_PAL01   IO(0x7C)    // custom DMG shades 0 and 1, each RGB555 (REG_ID bit 7)
 #define REG_MOVIE   IO(0x84)    // read [0] ready; write eight joypad bits and run one frame
+#define REG_STATE   IO(0x88)    // read [0] busy [1] loaded; write [1:0] slot [2] restore
 #define REG_PAL23   IO(0x80)    // custom DMG shades 2 and 3
 #define REG_IMAGE   IO(0x78)    // write [14:0] RGB555 pixel, [15] first pixel in 160x144 frame
 

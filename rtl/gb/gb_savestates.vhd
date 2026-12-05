@@ -66,15 +66,8 @@ architecture arch of gb_savestates is
    
    constant SAVETYPESCOUNT : integer := 5;
    signal savetype_counter : integer range 0 to SAVETYPESCOUNT;
-   type t_savetypes is array(0 to SAVETYPESCOUNT - 1) of integer;
-   signal savetypes : t_savetypes := 
-   (
-      32768, -- RAM
-      16384, -- VRAM
-      160,   -- OAM
-      128,   -- ZeroPage
-      131072 -- Saveram -> overwritten depending on cart_ram_size
-   );
+   signal cart_length   : natural range 0 to 131072;
+   signal region_length : natural range 0 to 131072;
 
    type tstate is
    (
@@ -106,6 +99,7 @@ architecture arch of gb_savestates is
    signal settle              : integer range 0 to SETTLECOUNT := 0;
    
    signal bytecounter         : integer range 0 to 7 := 0;
+   signal restore_shift       : std_logic_vector(63 downto 0);
 
    signal Save_RAMReadData    : std_logic_vector(7 downto 0);
    signal Save_RAMReadDataH   : std_logic_vector(7 downto 0);
@@ -118,6 +112,23 @@ architecture arch of gb_savestates is
    signal memory_ready        : std_logic;
 
 begin 
+
+   with cart_ram_size select cart_length <=
+      512 when x"00",
+      2048 when x"01",
+      8192 when x"02",
+      32768 when x"03",
+      65536 when x"05",
+      0 when x"FF",
+      131072 when others;
+
+   with savetype_counter select region_length <=
+      32768 when 0, -- WRAM
+      16384 when 1, -- VRAM
+      160 when 2,   -- OAM
+      128 when 3,   -- zero page
+      cart_length when 4,
+      0 when others;
 
    savestate_busy <= '0' when state = IDLE else '1';
    
@@ -147,29 +158,26 @@ begin
          
          bus_out_be    <= x"FF";
          
-         case (cart_ram_size) is
-            when x"00"  => savetypes(4) <=    512; -- for MBC2
-            when x"01"  => savetypes(4) <=   2048; -- 2   KByte
-            when x"02"  => savetypes(4) <=   8192; -- 8   KByte
-            when x"03"  => savetypes(4) <=  32768; -- 32  KByte
-            when x"05"  => savetypes(4) <=  65536; -- 64  KByte
-            when x"FF"  => savetypes(4) <=      0; -- no cartridge RAM
-            when others => savetypes(4) <= 131072; -- 128 KByte 
-         end case;
-
          if (memory_is_slow = '0' or memory_busy = '1') then
             Save_RAMRdEn <= (others => '0');
             Save_RAMWrEn <= (others => '0');
          end if;
    
+         if reset_in = '1' then
+            state <= IDLE;
+            reset_out <= '1';
+            BUS_rst <= '1';
+            Save_RAMRdEn <= (others => '0');
+            Save_RAMWrEn <= (others => '0');
+            loading_savestate <= '0';
+            saving_savestate <= '0';
+            sleep_savestate <= '0';
+         else
          case state is
          
             when IDLE =>
                savetype_counter <= 0;
-               if (reset_in = '1') then
-                  reset_out <= '1';
-				  BUS_rst   <= '1';
-               elsif (save = '1') then
+               if (save = '1') then
                   state                <= SAVE_WAITVSYNC;
                   header_amount        <= header_amount + 1;
                elsif (load = '1') then
@@ -223,7 +231,7 @@ begin
             
             when SAVEMEMORY_NEXT =>
                if (savetype_counter < SAVETYPESCOUNT) then
-                  if (savetypes(savetype_counter) = 0) then
+                  if (region_length = 0) then
                      savetype_counter <= savetype_counter + 1;
                   else
                      if (memory_is_slow = '1') then
@@ -233,7 +241,7 @@ begin
                      end if;
                      bytecounter  <= 0;
                      count        <= 8;
-                     maxcount     <= savetypes(savetype_counter);
+                     maxcount     <= region_length;
                      Save_RAMAddr <= (others => '0');
                      Save_RAMRdEn(savetype_counter) <= '1';
                   end if;
@@ -259,9 +267,9 @@ begin
             when SAVEMEMORY_READ =>
                if (memory_ready = '1') then
                   if (memory_is_word = '1') then
-                     bus_out_Din(bytecounter * 8 + 15 downto bytecounter * 8)  <= Save_RAMReadDataH & Save_RAMReadData;
+                     bus_out_Din <= Save_RAMReadDataH & Save_RAMReadData & bus_out_Din(63 downto 16);
                   else
-                     bus_out_Din(bytecounter * 8 + 7 downto bytecounter * 8)  <= Save_RAMReadData;
+                     bus_out_Din <= Save_RAMReadData & bus_out_Din(63 downto 8);
                   end if;
 
                   if (memory_is_word = '1' and bytecounter < 6) then
@@ -352,12 +360,12 @@ begin
             
             when LOADMEMORY_NEXT =>
                if (savetype_counter < SAVETYPESCOUNT) then
-                  if (savetypes(savetype_counter) = 0) then
+                  if (region_length = 0) then
                      savetype_counter <= savetype_counter + 1;
                   else
                      state          <= LOADMEMORY_READ;
                      count          <= 8;
-                     maxcount       <= savetypes(savetype_counter);
+                     maxcount       <= region_length;
                      Save_RAMAddr   <= (others => '0');
                      RAMAddrNext    <= (others => '0');
                      bytecounter    <= 0;
@@ -371,6 +379,7 @@ begin
             
             when LOADMEMORY_READ =>
                if (bus_out_done = '1') then
+                  restore_shift      <= bus_out_Dout;
                   state             <= LOADMEMORY_WRITE;
                end if;
                
@@ -378,13 +387,14 @@ begin
                if (memory_ready = '1') then
                   if (memory_is_word = '1') then
                      RAMAddrNext                    <= std_logic_vector(unsigned(RAMAddrNext) + 2);
+                     restore_shift                  <= x"0000" & restore_shift(63 downto 16);
                   else
                      RAMAddrNext                    <= std_logic_vector(unsigned(RAMAddrNext) + 1);
+                     restore_shift                  <= x"00" & restore_shift(63 downto 8);
                   end if;
                   Save_RAMAddr                   <= RAMAddrNext;
                   Save_RAMWrEn(savetype_counter) <= '1';
-                  Save_RAMWriteData( 7 downto 0) <= bus_out_Dout(bytecounter * 8 + 7 downto bytecounter * 8);
-                  Save_RAMWriteData(15 downto 8) <= bus_out_Dout(bytecounter * 8 + 15 downto bytecounter * 8 + 8);
+                  Save_RAMWriteData              <= restore_shift(15 downto 0);
 
                   if (memory_is_word = '1' and bytecounter < 6) then
                      bytecounter       <= bytecounter + 2;
@@ -415,6 +425,7 @@ begin
                sleep_savestate   <= '0';
 
          end case;
+         end if;
          
       end if;
    end process;

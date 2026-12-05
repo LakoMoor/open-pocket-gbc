@@ -75,6 +75,13 @@ module iosys #(
     input             movie_ready,
     output            movie_advance,
     output      [7:0] movie_buttons,
+`ifdef SAVESTATES
+    input             state_busy,
+    input             state_loaded,
+    output            state_save,
+    output            state_load,
+    output reg  [1:0] state_slot,
+`endif
     output reg [31:0] beep,         // menu sound: [11:0] half period in 4 us steps, [27:16] length in ms
 
     output reg        ioctl_wr,
@@ -208,12 +215,31 @@ localparam IO_MOVIES = 16'h0000;
 assign movie_advance = 0;
 assign movie_buttons = 0;
 `endif
+`ifdef SAVESTATES
+`ifndef NO_CORE
+localparam IO_STATES = 16'h0400;
+`else
+localparam IO_STATES = 16'h0000;
+`endif
+wire state_start = fire && is_io && is_wr && reg_a == 6'h22 && !state_busy && mem_wdata[1:0] != 2'd3;
+assign state_save = state_start && !mem_wdata[2];
+assign state_load = state_start && mem_wdata[2];
+reg state_load_ok;
+always @(posedge clk) begin
+    if (reset) state_slot <= 0;
+    else if (state_start) state_slot <= mem_wdata[1:0];
+    if (reset || state_start) state_load_ok <= 0;
+    else if (state_loaded) state_load_ok <= 1;
+end
+`else
+localparam IO_STATES = 16'h0000;
+`endif
 // REG_ID [15:0]: bit 0 base, bit 1 stream engine, bit 2 USB audio, bit 3 MINIMAL (no HDMI, link,
 // LEDs, cartridge port or USB audio)
 `ifdef MINIMAL
-localparam IO_VERSION = 16'h0279 | IO_ENGINE | IO_PALETTE | IO_MOVIES; // bit 4: image stream, bit 5: AV controls, bit 6: APU status
+localparam IO_VERSION = 16'h0279 | IO_ENGINE | IO_PALETTE | IO_MOVIES | IO_STATES; // bit 4: image stream, bit 5: AV controls, bit 6: APU status
 `else
-localparam IO_VERSION = 16'h0275 | IO_ENGINE | IO_PALETTE | IO_MOVIES;
+localparam IO_VERSION = 16'h0275 | IO_ENGINE | IO_PALETTE | IO_MOVIES | IO_STATES;
 `endif
 
 // ------------------------------------------------------------ USB audio
@@ -327,6 +353,9 @@ always @* begin
             6'h03: mem_rdata = {frames, 6'd0, stat_apu, remote, stat_buf, dirty, stat_2x, stat_gbc};
 `ifdef INPUT_MOVIES
             6'h21: mem_rdata = {31'd0, movie_ready};
+`endif
+`ifdef SAVESTATES
+            6'h22: mem_rdata = {30'd0, state_load_ok, state_busy};
 `endif
             6'h19: mem_rdata = {29'd0, gpio_in};
             6'h1A: mem_rdata = {20'd0, rx_new, 3'd0, rx_byte};

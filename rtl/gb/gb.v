@@ -130,6 +130,9 @@ module gb (
 
 	input         rewind_on,
 	input         rewind_active
+`ifdef SAVESTATES
+    , output      state_busy
+`endif
 );
 
 // savestates
@@ -1200,6 +1203,13 @@ gb_savestates gb_savestates (
    .bus_out_done           (SAVE_out_done)  
 );
 
+`ifdef SAVESTATES
+assign savestate_savestate = save_state && !savestate_busy && savestate_number != 2'd3;
+assign savestate_loadstate = load_state && !savestate_busy && savestate_number != 2'd3;
+assign savestate_address = 32'h00190000 + {14'd0, savestate_number, 16'd0};
+assign sleep_rewind = 1'b0;
+assign state_busy = savestate_busy;
+`else
 gb_statemanager #(58720256, 33554432) gb_statemanager (
    .clk                 (clk_sys),
    .reset               (reset_r),
@@ -1219,6 +1229,7 @@ gb_statemanager #(58720256, 33554432) gb_statemanager (
    .request_address     (savestate_address),  
    .request_busy        (savestate_busy)     
 );
+`endif
 
 assign sleep_savestate = sleep_rewind | sleep_savestates;
 assign savestate_ovr = loading_savestate | saving_savestate;

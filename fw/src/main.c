@@ -262,6 +262,7 @@ static struct {
     int      save_pending;
     uint32_t dirty_ms, saved_ms;
     int      saved_once;
+    uint8_t  snapshot_valid, snapshot_model;
 } game;
 
 static uint32_t stat_read(void);          // REG_STAT without losing its sticky bits
@@ -2000,7 +2001,8 @@ enum {
     I_PG_RECENT, I_RECENT, I_SHOT, I_PG_CHEATS, I_CHEAT, I_CHEAT_ADD, I_CHEAT_TOGGLE, I_CHEAT_EDIT,
     I_CHEAT_DEL, I_COPY_FLASH, I_FL_PLAY, I_FL_DEL, I_PG_UPDATE, I_UPD_FW, I_UPD_FPGA, I_UPD_GO,
     I_PG_TOOLS, I_PRINTER, I_LASTPRINT, I_GALLERY, I_GDIR, I_GPHOTO, I_GUP, I_SOUND_TEST, I_DISPLAY_TEST,
-    I_FAVORITES, I_RECENT_PLAY, I_PIN, I_RANDOM, I_PALETTE_LOAD, I_MOVIE_RECORD, I_MOVIE_PLAY, I_PG_MOVIES
+    I_FAVORITES, I_RECENT_PLAY, I_PIN, I_RANDOM, I_PALETTE_LOAD, I_MOVIE_RECORD, I_MOVIE_PLAY, I_PG_MOVIES,
+    I_SNAPSHOT_SAVE, I_SNAPSHOT_LOAD
 };
 
 typedef struct {
@@ -2161,6 +2163,50 @@ static void build_browser(void) {
 // ---------------------------------------------------------------- page builders
 #include "gallery.inc"
 #include "movie.inc"
+
+static int snapshot_available(void) {
+    return (REG_ID & ID_STATES) && game.loaded && game.cart_type == 0 &&
+           !game.save_bytes && !npatch && !set.link_en && !set.vprinter && !demo_running;
+}
+
+static void snapshot_run(int restore) {
+    if (!snapshot_available()) return;
+    unsigned model = stat_read() & 1;
+    if (restore && (!game.snapshot_valid || game.snapshot_model != model)) return;
+
+    uint32_t previous_ctrl = ctrl;
+    volatile uint32_t *header = (volatile uint32_t *)sdram(0x640000u);
+    const char *status = "Snapshot busy";
+    if (!(REG_STATE & 1)) {
+        message_screen(restore ? "Load State" : "Save State", "");
+        if (!restore) {
+            game.snapshot_valid = 0;
+            header[1] = 0;
+        }
+        REG_STATE = restore ? 4 : 0;
+        if (!restore) {
+            // Capture starts at VBlank. Keep the menu visible while the core reaches it.
+            ctrl_bits(C_PAUSE, 0);
+        }
+        uint32_t start = ms_now();
+        while ((REG_STATE & 1) && ms_now() - start < 1000) wait_ms(1);
+        uint32_t result = REG_STATE;
+        if (result & 1) status = "Snapshot timed out";
+        else if (restore) status = result & 2 ? "State loaded" : "Invalid snapshot";
+        else {
+            game.snapshot_model = (uint8_t)model;
+            game.snapshot_valid = header[0] != 0 && header[1] == 0xB0CAu;
+            status = game.snapshot_valid ? "State saved" : "Invalid snapshot";
+        }
+        ctrl = previous_ctrl;
+        ctrl_write();
+    }
+    logf("%s\n", status);
+    message_screen(status, "");
+    wait_ms(700);
+    osd_invalidate();
+}
+
 // choices of one setting as their own page (Analogue OS theme)
 static item_t ch_item;                  // copy of the setting's item
 static int    ch_ret_page, ch_ret_cursor;
@@ -2172,6 +2218,11 @@ static void add_game_extras(void) {
     if (movie_available()) {
         add(I_MOVIE_RECORD, G_PLAY, "Record Input Movie", "Restart this ROM and capture input per frame to SD. S1 stops.");
         add(I_PG_MOVIES, G_PLAY, "Play Input Movie", "Choose an input recording for this ROM from the SD card.");
+    }
+    if (snapshot_available()) {
+        add(I_SNAPSHOT_SAVE, G_SAVE, "Save State", "Keep a snapshot of the current game in memory.");
+        if (game.snapshot_valid && game.snapshot_model == (stat_read() & 1))
+            add(I_SNAPSHOT_LOAD, G_PLAY, "Load State", "Resume from the snapshot of this game.");
     }
     item_t *it = add(I_SHOT, G_DISPLAY, "Screenshot", "Save the picture as a BMP in /Screenshots on the SD card.");
     if (shot_msg[0]) strncpy(it->value, shot_msg, sizeof it->value - 1);
@@ -3534,6 +3585,8 @@ static int activate(item_t *it, int dir) {
         go(P_MOVIES, 0);
         break;
     case I_MOVIE_PLAY: movie_run(it->arg); break;
+    case I_SNAPSHOT_SAVE: snapshot_run(0); go(page, 1); break;
+    case I_SNAPSHOT_LOAD: snapshot_run(1); go(page, 1); break;
     case I_PALETTE_LOAD:
         if (sd_mounted) custom_palette_load(); else sd_mount();
         message_screen(custom_palette_ready ? "Palette loaded" : "Palette unavailable", "/Palette.opal");

@@ -198,6 +198,10 @@ wire [20:0] rv_addr;
 wire [31:0] rv_wdata;
 wire  [3:0] rv_be;
 wire [31:0] lp_rdata;
+`ifdef SAVESTATES
+wire state_busy, state_loaded, state_save, state_load;
+wire [1:0] state_slot;
+`endif
 
 // DS2 receiver starts with zeroed bytes (everything pressed): accept the pad only after
 // it was seen fully released for ~124 ms
@@ -231,6 +235,10 @@ iosys #(.CLK_HZ(33_750_000)) u_io (
     .uart_seen(uart_seen), .uart_byte(uart_byte), .aud_smp(aud_smp), .aud_mono8(aud_mono8), .uart_div(uart_div), .gpio_in({chg, led[1], led[0]}), .gpio_out(gpio_out), .cram_wr(cram_wr & ~gb_reset),
     .ctrl(ctrl), .cfg(cfg), .custom_palette(custom_palette), .beep(beep),
     .movie_ready(movie_ready), .movie_advance(movie_advance), .movie_buttons(movie_next_buttons),
+`ifdef SAVESTATES
+    .state_busy(state_busy), .state_loaded(state_loaded), .state_save(state_save),
+    .state_load(state_load), .state_slot(state_slot),
+`endif
     .ioctl_wr(ioctl_wr), .ioctl_addr(ioctl_addr), .ioctl_dout(ioctl_dout),
     .osd_we(osd_we), .osd_addr(osd_waddr), .osd_data(osd_wdata),
     .txt_we(txt_we), .txt_addr(txt_waddr), .txt_data(txt_wdata),
@@ -385,15 +393,20 @@ gb u_gb (
     .speed(speed), .DMA_on(DMA_on),
     .gg_reset(1'b0), .gg_en(1'b0), .gg_code(129'd0), .gg_available(),
     .sc_int_clock2(ser_int), .serial_clk_in(ser_clk_in), .serial_clk_out(ser_clk_out), .serial_data_in(ser_din), .serial_data_out(ser_dout),
+`ifdef SAVESTATES
+    .increaseSSHeaderCount(1'b1), .cart_ram_size(8'hff),
+    .save_state(state_save && !gb_reset && !movie_enable), .load_state(state_load && !gb_reset && !movie_enable),
+    .savestate_number(state_slot), .state_busy(state_busy),
+    .sleep_savestate(state_sleep), .savestate_ovr(),
+    .SaveStateExt_load(state_loaded),
+`else
     .increaseSSHeaderCount(1'b0), .cart_ram_size(cart_ram_size),
     .save_state(1'b0), .load_state(1'b0), .savestate_number(2'd0),
-`ifdef SAVESTATES
-    .sleep_savestate(state_sleep), .savestate_ovr(),
-`else
     .sleep_savestate(), .savestate_ovr(),
+    .SaveStateExt_load(),
 `endif
     .SaveStateExt_Din(ss_ext_din), .SaveStateExt_Adr(ss_ext_adr), .SaveStateExt_wren(ss_ext_wren),
-    .SaveStateExt_rst(ss_ext_rst), .SaveStateExt_Dout(ss_ext_dout), .SaveStateExt_load(),
+    .SaveStateExt_rst(ss_ext_rst), .SaveStateExt_Dout(ss_ext_dout),
     .Savestate_CRAMAddr(), .Savestate_CRAMRdEn(), .Savestate_CRAMRWrEn(), .Savestate_CRAMWriteData(),
     .Savestate_CRAMReadData(16'd0),
 `ifdef SAVESTATES
@@ -438,7 +451,11 @@ cart_top u_cart (
     .ce_32k(ce_32k), .RTC_time(33'd0), .RTC_timestampOut(), .RTC_savedtimeOut(), .RTC_inuse(),
     .SaveStateExt_Din(ss_ext_din), .SaveStateExt_Adr(ss_ext_adr), .SaveStateExt_wren(ss_ext_wren),
     .SaveStateExt_rst(ss_ext_rst), .SaveStateExt_Dout(ss_ext_dout),
+`ifdef SAVESTATES
+    .savestate_load(state_loaded), .savestate_ovr(1'b0),
+`else
     .savestate_load(1'b0), .savestate_ovr(1'b0),
+`endif
     .Savestate_CRAMAddr(20'd0), .Savestate_CRAMRWrEn(1'b0), .Savestate_CRAMWriteData(16'd0), .Savestate_CRAM_Q(),
     .rumbling()
 );
@@ -448,6 +465,7 @@ assign sdram_rd = 1'b1;
 `ifdef SAVESTATES
 assign {ss_ena, ss_rnw, ss_addr, ss_wdata, ss_be} = '0;
 assign state_sleep = 1'b0;
+assign {state_busy, state_loaded} = '0;
 `endif
 assign lcd_clkena = 0; assign lcd_on = 0; assign lcd_vsync = 0; assign lcd_data = 0; assign lcd_mode = 0;
 assign audio_l = 0; assign audio_r = 0; assign audio_channels = 0; assign isGBC_game = 0; assign cram_wr = 0; assign is_cram_addr = 0; assign mbc_addr = 0; assign cram_addr = 0; assign cart_di = 0; assign cart_rd = 0;
@@ -533,7 +551,7 @@ wire [20:0] state_addr;
 wire [31:0] state_wdata;
 wire  [3:0] state_be;
 state_sdram u_state_sdram (
-    .clk(clk_sys), .reset(sys_rst), .state_ena(ss_ena), .state_rnw(ss_rnw),
+    .clk(clk_sys), .reset(gb_reset), .state_ena(ss_ena), .state_rnw(ss_rnw),
     .state_addr(ss_addr), .state_wdata(ss_wdata), .state_be(ss_be),
     .state_rdata(ss_rdata), .state_done(ss_done),
     .mem_req(state_req), .mem_we(state_we), .mem_addr(state_addr), .mem_wdata(state_wdata),

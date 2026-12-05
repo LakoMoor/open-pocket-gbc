@@ -98,6 +98,10 @@ All settings are stored in the SPI flash at 0x7FF000 when the menu closes.
 
 On matching firmware and bitstream, select **System → Language → Russian**. The Russian display covers common menu labels and choices on HDMI and LCD. Help text and some diagnostics are still in English. Studio, Android and the web remote can render the updated menu font. Existing USB settings commands continue to use English labels.
 
+## Instant save and restore
+
+With an experimental `SAVESTATES` bitstream, **Game → Save State** captures the next VBlank of a ROM-only game. **Load State** restores that capture. The snapshot lives in SDRAM and is available for the current game until another game is loaded or power is lost. During this stage the menu requires cartridge RAM, active cheats, and the link port or virtual printer to be absent.
+
 ## Input movies
 
 Build with `DEFS="-D INPUT_MOVIES"`. Load a 32 KiB ROM-only game, then use **Game → Record Input Movie** or **Play Input Movie**. The playback menu lists recordings from `/Movies` for the loaded ROM, with the highest slot first. Select a recording to play it. Recording and playback reset the game and sample or apply one input byte per 70,224 core ticks. Press **S1** or send **MENU** over USB to stop. A movie can contain up to 32,768 frames. Playback checks the selected file's contents, game model and fast-boot setting.

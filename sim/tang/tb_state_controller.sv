@@ -135,6 +135,15 @@ module tb_state_controller;
         load = 0;
         wait (!busy);
         if (loaded || reset_out || sleep) $fatal(1, "Invalid snapshot caused a restore");
+
+        @(negedge clk);
+        save = 1;
+        @(negedge clk);
+        save = 0;
+        if (!busy) $fatal(1, "Expected capture to wait for VBlank");
+        reset_in = 1;
+        @(negedge clk);
+        if (busy || sleep || !reset_out || !bus_reset) $fatal(1, "Reset did not abort and clear the pending capture");
         $display("Snapshot controller restored all registers and RAM, including MBC2 and 64 KiB cartridge RAM");
         $finish;
     end
