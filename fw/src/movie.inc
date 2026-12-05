@@ -116,6 +116,7 @@ static void movie_run(int slot) {
         sfmt(path, sizeof path, "/Movies/%08x-%02d.opm", header.rom_crc, slot);
     }
 
+    game.rewind_count = 0;
     message_screen(playback ? "Play Input Movie" : "Record Input Movie", "S1 or remote MENU stops");
     wait_release();
     wait_ms(650);

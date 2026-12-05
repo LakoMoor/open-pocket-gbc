@@ -131,6 +131,7 @@ module gb (
 	input         rewind_on,
 	input         rewind_active
 `ifdef SAVESTATES
+    , input [3:0] state_slot
     , output      state_busy
 `endif
 );
@@ -1204,9 +1205,11 @@ gb_savestates gb_savestates (
 );
 
 `ifdef SAVESTATES
-assign savestate_savestate = save_state && !savestate_busy && savestate_number != 2'd3;
-assign savestate_loadstate = load_state && !savestate_busy && savestate_number != 2'd3;
-assign savestate_address = 32'h00190000 + {14'd0, savestate_number, 16'd0};
+// The command arrives before the slot register updates. The controller reads the
+// slot once the core is paused, by which point the register has been latched.
+assign savestate_savestate = save_state && !savestate_busy;
+assign savestate_loadstate = load_state && !savestate_busy;
+assign savestate_address = 32'h00190000 + {14'd0, state_slot, 14'd0};
 assign sleep_rewind = 1'b0;
 assign state_busy = savestate_busy;
 `else

@@ -8,6 +8,7 @@
 #define ID_CYRILLIC (1u << 9)
 #define ID_STATES   (1u << 10)
 #define ID_STATE_CRAM (1u << 11)
+#define ID_REWIND     (1u << 12)
 #define REG_IN      IO(0x04)   // inputs, see K_*
 #define REG_MS      IO(0x08)   // milliseconds since start
 #define REG_STAT    IO(0x0C)   // [0] GBC mode [1] double speed [2] cart RAM written (clears) [4:3] newest framebuffer
@@ -78,12 +79,13 @@
 #define C_LED_SHIFT 17          // [18:17] what the LEDs show: status, CPU clock, sound, activity
 #define C_BT        (1u << 19)  // ZS-040 / HC-05 Bluetooth serial module on the link pins (42 RX, 56 TX)
 #define C_MOVIE     (1u << 23)  // frame-aligned input capture/playback (REG_ID bit 8)
+#define C_REWIND    (1u << 24)  // intercept Select + Left while rewind is enabled
 #define C_FAST_BOOT (1u << 22)  // SameBoy boot ROM fast-boot request
 #define C_SLOW      (1u << 21)  // half speed (REG_ID bit 5)
 #define C_IMAGE     (1u << 20)  // CPU picture stream to LCD; framebuffer shown as raw GBC RGB on HDMI
 #define REG_PAL01   IO(0x7C)    // custom DMG shades 0 and 1, each RGB555 (REG_ID bit 7)
 #define REG_MOVIE   IO(0x84)    // read [0] ready; write eight joypad bits and run one frame
-#define REG_STATE   IO(0x88)    // read [0] busy [1] loaded; write [1:0] slot [2] restore
+#define REG_STATE   IO(0x88)    // read [0] busy [1] loaded; write [6:3] 64 KiB slot [2] restore
 #define REG_PAL23   IO(0x80)    // custom DMG shades 2 and 3
 #define REG_IMAGE   IO(0x78)    // write [14:0] RGB555 pixel, [15] first pixel in 160x144 frame
 

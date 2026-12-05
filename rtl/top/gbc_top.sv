@@ -200,7 +200,10 @@ wire  [3:0] rv_be;
 wire [31:0] lp_rdata;
 `ifdef SAVESTATES
 wire state_busy, state_loaded, state_save, state_load;
-wire [1:0] state_slot;
+wire [3:0] state_slot;
+wire [7:0] snapshot_ram_size;
+wire [1:0] state_alignment = snapshot_ram_size == 8'd4 ? 2'b11 :
+                             snapshot_ram_size == 8'd3 || snapshot_ram_size == 8'd5 ? 2'b01 : 2'b00;
 `endif
 
 // DS2 receiver starts with zeroed bytes (everything pressed): accept the pad only after
@@ -236,7 +239,7 @@ iosys #(.CLK_HZ(33_750_000)) u_io (
     .ctrl(ctrl), .cfg(cfg), .custom_palette(custom_palette), .beep(beep),
     .movie_ready(movie_ready), .movie_advance(movie_advance), .movie_buttons(movie_next_buttons),
 `ifdef SAVESTATES
-    .state_busy(state_busy), .state_loaded(state_loaded), .state_save(state_save),
+    .state_busy(state_busy), .state_loaded(state_loaded), .state_alignment(state_alignment), .state_save(state_save),
     .state_load(state_load), .state_slot(state_slot),
 `endif
     .ioctl_wr(ioctl_wr), .ioctl_addr(ioctl_addr), .ioctl_dout(ioctl_dout),
@@ -365,7 +368,6 @@ wire        ss_ena, ss_rnw, ss_done;
 wire [25:0] ss_addr;
 wire [63:0] ss_wdata, ss_rdata;
 wire  [7:0] ss_be;
-wire  [7:0] snapshot_ram_size;
 wire [19:0] ss_cram_addr;
 wire [15:0] ss_cram_wdata, ss_cram_rdata;
 wire        ss_cram_rd, ss_cram_wr, ss_cram_busy;
@@ -373,7 +375,13 @@ wire        ss_cram_rd, ss_cram_wr, ss_cram_busy;
 
 wire [7:0] live_joy = {game_btn[5], game_btn[4], game_btn[6], game_btn[7],
                        game_btn[3], game_btn[2], game_btn[0] | game_btn[1], game_btn[8] | game_btn[9]};
-wire [7:0] joy_keys = movie_enable ? movie_buttons : live_joy;
+`ifdef SAVESTATES
+wire rewind_chord = ctrl[24] && live_joy[5] && live_joy[2];
+wire [7:0] pad_joy = rewind_chord ? live_joy & 8'hdb : live_joy;
+`else
+wire [7:0] pad_joy = live_joy;
+`endif
+wire [7:0] joy_keys = movie_enable ? movie_buttons : pad_joy;
 wire [3:0] joy_dir     = ~joy_keys[7:4] | {4{joy_p54[0]}};
 wire [3:0] joy_buttons = ~joy_keys[3:0] | {4{joy_p54[1]}};
 wire [3:0] joy_din = joy_dir & joy_buttons;
@@ -400,7 +408,7 @@ gb u_gb (
 `ifdef SAVESTATES
     .increaseSSHeaderCount(1'b1), .cart_ram_size(snapshot_ram_size),
     .save_state(state_save && !gb_reset && !movie_enable), .load_state(state_load && !gb_reset && !movie_enable),
-    .savestate_number(state_slot), .state_busy(state_busy),
+    .savestate_number(2'd0), .state_slot(state_slot), .state_busy(state_busy),
     .sleep_savestate(state_sleep), .savestate_ovr(),
     .SaveStateExt_load(state_loaded),
 `else
@@ -477,6 +485,7 @@ assign {ss_ena, ss_rnw, ss_addr, ss_wdata, ss_be} = '0;
 assign {ss_cram_addr, ss_cram_wdata, ss_cram_rd, ss_cram_wr} = '0;
 assign state_sleep = 1'b0;
 assign {state_busy, state_loaded} = '0;
+assign snapshot_ram_size = 8'hff;
 `endif
 assign lcd_clkena = 0; assign lcd_on = 0; assign lcd_vsync = 0; assign lcd_data = 0; assign lcd_mode = 0;
 assign audio_l = 0; assign audio_r = 0; assign audio_channels = 0; assign isGBC_game = 0; assign cram_wr = 0; assign is_cram_addr = 0; assign mbc_addr = 0; assign cram_addr = 0; assign cart_di = 0; assign cart_rd = 0;

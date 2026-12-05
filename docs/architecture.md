@@ -66,7 +66,7 @@ The MiSTer core uses gated clocks (`clk_sys & ce`) for some memories. The port r
 - The optional savestate transport uses the same arbiter and alternates access with the menu CPU when both have a pending request. It splits each aligned 64-bit transfer into two 32-bit words and rejects addresses outside its reserved range.
 - Each access takes 5 clocks with auto-refresh.
 
-The experimental `SAVESTATES` build generates the capture controller from the MiSTer VHDL sources with GHDL. The controller pauses the core during a transfer. WRAM, VRAM, OAM, and zero-page RAM share their normal FPGA memory port with the capture controller. The controller transfers halfwords from the live cartridge RAM area through the SDRAM arbiter without signalling a normal cartridge write. Firmware uses `REG_STATE` to capture or restore a slot. The menu exposes slot 0 for supported cartridges. Rewind is in development.
+The experimental `SAVESTATES` build generates the capture controller from the MiSTer VHDL sources with GHDL. The controller pauses the core during a transfer. WRAM, VRAM, OAM, and zero-page RAM share their normal FPGA memory port with the capture controller. The controller transfers halfwords from the live cartridge RAM area through the SDRAM arbiter without signalling a normal cartridge write. Firmware uses `REG_STATE` to capture or restore a slot. The first slot holds the manual snapshot. Rewind uses the remaining slots as a circular history and reclaims the newer slots after restoring an earlier state.
 
 ## Video
 

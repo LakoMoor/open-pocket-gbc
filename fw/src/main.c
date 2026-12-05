@@ -263,6 +263,8 @@ static struct {
     uint32_t dirty_ms, saved_ms;
     int      saved_once;
     uint8_t  snapshot_valid, snapshot_model;
+    uint8_t  rewind_enabled, rewind_count, rewind_next, rewind_model;
+    uint32_t rewind_ms;
 } game;
 
 static uint32_t stat_read(void);          // REG_STAT without losing its sticky bits
@@ -1411,7 +1413,7 @@ static int load_game_rom(int src, int idx, const char *path) {
     }
     if (game.loaded && game.save_pending) save_write();
     // the core only resets while its clock enables run, so no pause during reset
-    ctrl = (ctrl | C_CORE_RST | C_DOWNLOAD | C_OSD | C_DIM) & ~C_PAUSE;
+    ctrl = (ctrl | C_CORE_RST | C_DOWNLOAD | C_OSD | C_DIM) & ~(C_PAUSE | C_REWIND);
     ctrl_write();
     game.loaded = 0;
     uint32_t size = 0;
@@ -1540,6 +1542,7 @@ static int load_game(int src, int idx, const char *path) {
 }
 
 static void reset_game(void) {
+    game.rewind_count = 0;
     vprn_reset();
     if (!game.loaded) return;
     if (game.save_pending) save_write();
@@ -2180,50 +2183,100 @@ static int snapshot_available(void) {
     }
 }
 
+#define SNAPSHOT_BASE 0x640000u
+#define SNAPSHOT_UNIT 0x10000u
+#define SNAPSHOT_UNITS 12u
+#define REWIND_CHORD (K_SEL | K_LEFT)
+
+enum { STATE_OK, STATE_BUSY, STATE_TIMEOUT, STATE_INVALID };
+
+static int snapshot_transfer(unsigned unit, int restore) {
+    if (REG_STATE & 1) return STATE_BUSY;
+    uint32_t previous_ctrl = ctrl;
+    volatile uint32_t *header = (volatile uint32_t *)sdram(SNAPSHOT_BASE + unit * SNAPSHOT_UNIT);
+    if (restore) ctrl_bits(C_PAUSE, 1);
+    else header[1] = 0;
+    REG_STATE = (unit << 3) | (restore ? 4u : 0u);
+    unsigned accepted = REG_STATE & 1;
+    // Capture waits for VBlank. A paused game has to run until it gets there.
+    if (!restore) ctrl_bits(C_PAUSE, 0);
+    uint32_t start = ms_now();
+    while ((REG_STATE & 1) && ms_now() - start < 1000) wait_ms(1);
+    unsigned result = REG_STATE;
+    if (restore && accepted && result == 2) {
+        // Clear pending events from the timeline that was just discarded.
+        stat_read();
+        game.save_pending = 0;
+    }
+    ctrl = previous_ctrl;
+    ctrl_write();
+    if (result & 1) return STATE_TIMEOUT;
+    if (!accepted) return STATE_INVALID;
+    if (restore) return result & 2 ? STATE_OK : STATE_INVALID;
+    return header[0] != 0 && header[1] == 0xB0CAu ? STATE_OK : STATE_INVALID;
+}
+
 static void snapshot_run(int restore) {
     if (!snapshot_available()) return;
     unsigned model = stat_read() & 1;
     if (restore && (!game.snapshot_valid || game.snapshot_model != model)) return;
-
-    uint32_t previous_ctrl = ctrl;
-    volatile uint32_t *header = (volatile uint32_t *)sdram(0x640000u);
-    const char *status = "Snapshot busy";
-    if (!(REG_STATE & 1)) {
-        message_screen(restore ? "Load State" : "Save State", "");
-        if (!restore) {
-            game.snapshot_valid = 0;
-            header[1] = 0;
-        }
-        REG_STATE = restore ? 4 : 0;
-        if (!restore) {
-            // Capture starts at VBlank. Keep the menu visible while the core reaches it.
-            ctrl_bits(C_PAUSE, 0);
-        }
-        uint32_t start = ms_now();
-        while ((REG_STATE & 1) && ms_now() - start < 1000) wait_ms(1);
-        uint32_t result = REG_STATE;
-        if (result & 1) status = "Snapshot timed out";
-        else if (restore) {
-            if (result & 2) {
-                // Pre-restore writes no longer describe the restored cartridge RAM.
-                // Leave the disk/flash save alone until the game next writes or the user saves.
-                stat_read();
-                game.save_pending = 0;
-                status = "State loaded";
-            } else status = "Invalid snapshot";
-        }
-        else {
-            game.snapshot_model = (uint8_t)model;
-            game.snapshot_valid = header[0] != 0 && header[1] == 0xB0CAu;
-            status = game.snapshot_valid ? "State saved" : "Invalid snapshot";
-        }
-        ctrl = previous_ctrl;
-        ctrl_write();
+    message_screen(restore ? "Load State" : "Save State", "");
+    int result = snapshot_transfer(0, restore);
+    const char *status;
+    if (restore) {
+        if (result == STATE_OK) game.rewind_count = 0;
+        status = "State loaded";
+    } else {
+        if (result != STATE_BUSY) game.snapshot_valid = result == STATE_OK;
+        if (result == STATE_OK) game.snapshot_model = (uint8_t)model;
+        status = "State saved";
     }
+    if (result == STATE_BUSY) status = "Snapshot busy";
+    else if (result == STATE_TIMEOUT) status = "Snapshot timed out";
+    else if (result == STATE_INVALID) status = "Invalid snapshot";
     logf("%s\n", status);
     message_screen(status, "");
     wait_ms(700);
     osd_invalidate();
+}
+
+static void rewind_tick(uint32_t now, uint32_t input, unsigned model) {
+    if (!game.rewind_enabled || !snapshot_available() || !(REG_ID & ID_REWIND)) {
+        if (ctrl & C_REWIND) ctrl_bits(C_REWIND, 0);
+        game.rewind_count = 0;
+        return;
+    }
+    if (!(ctrl & C_REWIND)) ctrl_bits(C_REWIND, 1);
+    if (game.rewind_model != model) game.rewind_count = 0;
+    game.rewind_model = (uint8_t)model;
+
+    // Reserve the first slot for the manual snapshot. A 64 KiB slot can hold
+    // the core state and up to 8 KiB of cartridge RAM.
+    unsigned stride = game.save_bytes <= 8192u ? 1u : game.save_bytes <= 65536u ? 2u : 4u;
+    unsigned slots = SNAPSHOT_UNITS / stride - 1;
+    int backward = (input & REWIND_CHORD) == REWIND_CHORD;
+    unsigned delay = backward ? 150u : stride == 1 ? 350u : stride == 2 ? 500u : 700u;
+    if (now - game.rewind_ms < delay || (REG_STATE & 1)) return;
+    game.rewind_ms = now;
+    if (backward) {
+        if (!game.rewind_count) return;
+        unsigned previous = game.rewind_next ? game.rewind_next - 1u : slots - 1;
+        int result = snapshot_transfer((previous + 1) * stride, 1);
+        if (result == STATE_OK || result == STATE_INVALID) {
+            // Discard the future even if a stale header could not be restored.
+            game.rewind_next = (uint8_t)previous;
+            game.rewind_count--;
+        }
+        if (result == STATE_OK) logf("rewind: %u states left\n", (unsigned)game.rewind_count);
+        return;
+    }
+
+    if (game.rewind_count == slots) game.rewind_count--; // this capture overwrites the oldest
+    unsigned next = game.rewind_next;
+    if (snapshot_transfer((next + 1) * stride, 0) == STATE_OK) {
+        game.rewind_next = (uint8_t)(next + 1 == slots ? 0 : next + 1);
+        game.rewind_count++;
+    }
 }
 
 // choices of one setting as their own page (Analogue OS theme)
@@ -2242,6 +2295,7 @@ static void add_game_extras(void) {
         add(I_SNAPSHOT_SAVE, G_SAVE, "Save State", "Keep a snapshot of the current game in memory.");
         if (game.snapshot_valid && game.snapshot_model == (stat_read() & 1))
             add(I_SNAPSHOT_LOAD, G_PLAY, "Load State", "Resume from the snapshot of this game.");
+        if (REG_ID & ID_REWIND) add_opt(G_RESET, "Rewind", "While playing, hold Select + Left to step back.", &game.rewind_enabled, 2, o_offon);
     }
     item_t *it = add(I_SHOT, G_DISPLAY, "Screenshot", "Save the picture as a BMP in /Screenshots on the SD card.");
     if (shot_msg[0]) strncpy(it->value, shot_msg, sizeof it->value - 1);
@@ -3460,6 +3514,10 @@ static int opt_changed(item_t *it) {
     if (it->val == &set.theme) { osd_invalidate(); build_cats(); }
     if (it->val == &set.home_scene && home_running) start_home();
     if (it->val == &set.vprinter) vprn_reset();
+    if (it->val == &game.rewind_enabled && !game.rewind_enabled) {
+        game.rewind_count = 0;
+        ctrl_bits(C_REWIND, 0);
+    }
     apply_settings();
     if (page == P_POWER) go(P_POWER, 1);              // refresh the preset value
     return 1;
@@ -4212,7 +4270,7 @@ int main(void) {
     held = REG_IN & 0xFFFF;
     for (;;) {
         if (!(set.vprinter && game.loaded && (pr.pos || ms_now() - pr.last_ms < 20))) scr_poll();
-        REG_WAIT = scr_on ? (scr_aud ? 2 : 8) : (held & (K_S1 | K_S2)) ? 50 : set.poll_slow ? 500 : 200;
+        REG_WAIT = scr_on ? (scr_aud ? 2 : 8) : (held & (K_S1 | K_S2 | K_SEL)) ? 50 : set.poll_slow ? 500 : 200;
         (void)REG_WAIT;
         uint32_t in = REG_IN & 0xFFFF;
         uint32_t now = ms_now();
@@ -4292,6 +4350,7 @@ int main(void) {
             menu_run(open_library);
             continue;
         }
+        rewind_tick(now, in, st & 1);
         if (set.autosave && game.save_pending && now - game.dirty_ms > 2000) {
             if (save_write() == 0 && set.toasts) toast("Saved", G_CHECK, CL_GB3);
         }

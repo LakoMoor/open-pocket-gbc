@@ -20,6 +20,7 @@ static const struct { const char *en, *ru; } russian_menu[] = {
     {"Enabled", "Включено"}, {"Active patches", "Активные коды"},
     {"Record Input Movie", "Запись кнопок"}, {"Play Input Movie", "Повтор кнопок"},
     {"Save State", "Сделать снимок"}, {"Load State", "Загрузить снимок"},
+    {"Rewind", "Перемотка"},
     {"State saved", "Снимок сохранён"}, {"State loaded", "Снимок загружен"},
     {"Snapshot busy", "Снимок выполняется"}, {"Snapshot timed out", "Нет ответа от FPGA"},
     {"Invalid snapshot", "Снимок повреждён"},

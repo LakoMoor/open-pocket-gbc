@@ -78,9 +78,10 @@ module iosys #(
 `ifdef SAVESTATES
     input             state_busy,
     input             state_loaded,
+    input       [1:0] state_alignment,
     output            state_save,
     output            state_load,
-    output reg  [1:0] state_slot,
+    output reg  [3:0] state_slot,
 `endif
     output reg [31:0] beep,         // menu sound: [11:0] half period in 4 us steps, [27:16] length in ms
 
@@ -217,17 +218,21 @@ assign movie_buttons = 0;
 `endif
 `ifdef SAVESTATES
 `ifndef NO_CORE
-localparam IO_STATES = 16'h0c00;
+localparam IO_STATES = 16'h1c00;
 `else
 localparam IO_STATES = 16'h0000;
 `endif
-wire state_start = fire && is_io && is_wr && reg_a == 6'h22 && !state_busy && mem_wdata[1:0] != 2'd3;
+// Low bits keep the original three 256 KiB slots. The extended field addresses
+// the same area in 64 KiB units, allowing denser storage of smaller snapshots.
+wire [3:0] state_target = mem_wdata[6:3] != 0 ? mem_wdata[6:3] : {mem_wdata[1:0], 2'b00};
+wire state_start = fire && is_io && is_wr && reg_a == 6'h22 && !state_busy &&
+                   state_target < 12 && !(|(state_target[1:0] & state_alignment));
 assign state_save = state_start && !mem_wdata[2];
 assign state_load = state_start && mem_wdata[2];
 reg state_load_ok;
 always @(posedge clk) begin
     if (reset) state_slot <= 0;
-    else if (state_start) state_slot <= mem_wdata[1:0];
+    else if (state_start) state_slot <= state_target;
     if (reset || state_start) state_load_ok <= 0;
     else if (state_loaded) state_load_ok <= 1;
 end

@@ -104,6 +104,8 @@ With an experimental `SAVESTATES` bitstream, **Game → Save State** captures a 
 
 Loading a state restores the live cartridge RAM. To also update the ordinary save file immediately, choose **Save Game**. Otherwise autosave waits for the game to write to cartridge RAM again.
 
+Enable **Game → Rewind**, then hold **Select + Left** while playing to step back through recent states. History starts when you enable the option and is kept for the current game. Games with up to 8 KiB of cartridge RAM keep 11 recent states. Games with 32 or 64 KiB keep five, and games with 128 KiB keep two. The manual snapshot has its own slot.
+
 ## Input movies
 
 Build with `DEFS="-D INPUT_MOVIES"`. Load a 32 KiB ROM-only game, then use **Game → Record Input Movie** or **Play Input Movie**. The playback menu lists recordings from `/Movies` for the loaded ROM, with the highest slot first. Select a recording to play it. Recording and playback reset the game and sample or apply one input byte per 70,224 core ticks. Press **S1** or send **MENU** over USB to stop. A movie can contain up to 32,768 frames. Playback checks the selected file's contents, game model and fast-boot setting.

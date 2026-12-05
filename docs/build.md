@@ -92,6 +92,7 @@ Pass Verilog defines through `DEFS`, e.g. `DEFS="-D MENU_AT_BOOT -D VIDEO_720P" 
 | `HDMI_PATTERN` | Test pattern instead of the game picture. |
 | `NO_CORE` | Build without the Game Boy core (video/SDRAM bring-up). |
 | `INPUT_MOVIES` | Frame-aligned input recordings and replay for 32 KiB ROM-only games. The menu saves movies to SD. |
+| `SAVESTATES` | Experimental instant save, restore and rewind. Requires GHDL to synthesize the snapshot controller. |
 | `CUSTOM_DMG_PALETTE` | Add support for four custom RGB555 shades from `Palette.opal` on SD. |
 | `I2S_AUDIO` | Output stereo I2S (16-bit samples, 32-bit slots, approximately 48 kHz) on the DualShock pins. Use GPIO buttons or USB controls with this build. BCLK is pin 17, WS pin 18, DATA pin 20. Use a 3.3 V-compatible DAC that accepts I2S without MCLK. |
 | `MINIMAL` | The low-power bitstream (`opgbc_fpga_min.bin` in the releases): no HDMI and no PLL for it, no LEDs, link port, printer, Bluetooth, cartridge port or USB audio. Only the LCD, the speaker, the buttons and DualShock, SD and the USB remote stay. Build with `DEFS="-D MINIMAL" ./build.sh gbc_top` to select constraints without HDMI clocks. |
