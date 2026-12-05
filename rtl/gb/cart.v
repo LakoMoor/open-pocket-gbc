@@ -36,6 +36,9 @@ module cart_top (
 	output  [7:0] ram_size,
 	output        has_save,
 	output        bram_save,
+`ifdef SAVESTATES
+    output  [7:0] snapshot_ram_size,
+`endif
 
 	output        isGBC_game,
 	output        isSGB_game,
@@ -416,6 +419,11 @@ wire [7:0] cram_di_h = savestate_ovr ? Savestate_CRAMWriteData[15:8] : mbc_cram_
 assign Savestate_CRAM_Q = { cram_q_h, cram_q_l };
 
 assign bram_save = mbc7 | tama;
+`ifdef SAVESTATES
+// The Tang Nano stores the common mappers' save data in SDRAM.
+assign snapshot_ram_size = mbc2 ? 8'd0 :
+                           (!bram_save && ram_size >= 1 && ram_size <= 5) ? ram_size : 8'hff;
+`endif
 
 // RAM size
 assign ram_mask_file =              // 0 - no ram

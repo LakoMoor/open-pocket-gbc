@@ -24,8 +24,14 @@ module tb_state_controller;
     integer register_writes = 0;
     integer ram_writes [0:4];
     reg [7:0] wram_q, vram_q, oam_q, zram_q;
-    reg [15:0] cram_q;
-    reg cart_busy = 0;
+    wire [15:0] cram_q;
+    wire cart_busy, cart_req, cart_we;
+    wire [20:0] cart_mem_addr;
+    wire [31:0] cart_mem_wdata;
+    wire [3:0] cart_mem_be;
+    reg cart_ack = 0, cart_rvalid = 0;
+    reg [31:0] cart_mem_rdata = 0;
+    wire [19:0] cart_byte_addr = {3'd0, cart_mem_addr[14:0], 2'b00};
 
     function automatic [7:0] data_at(input [7:0] region, input [19:0] address);
         data_at = address[7:0] ^ address[15:8] ^ region;
@@ -44,6 +50,12 @@ module tb_state_controller;
         .bus_out_Dout(state_rdata), .bus_out_Adr(state_addr), .bus_out_rnw(state_rnw),
         .bus_out_ena(state_req), .bus_out_be(state_be), .bus_out_done(state_done)
     );
+    state_cram cartridge (
+        .clk(clk), .reset(reset_in), .active(sleep), .cram_rd(ram_read[4]), .cram_wr(ram_write[4]),
+        .cram_addr(ram_addr), .cram_wdata(ram_wdata), .cram_rdata(cram_q), .cram_busy(cart_busy),
+        .mem_req(cart_req), .mem_we(cart_we), .mem_addr(cart_mem_addr), .mem_wdata(cart_mem_wdata),
+        .mem_be(cart_mem_be), .mem_ack(cart_ack), .mem_rdata(cart_mem_rdata), .mem_rvalid(cart_rvalid)
+    );
 
     always @(posedge clk) begin
         state_done <= sdram_pending;
@@ -61,9 +73,12 @@ module tb_state_controller;
         vram_q <= data_at(8'h36, ram_addr);
         oam_q <= data_at(8'h53, ram_addr);
         zram_q <= data_at(8'h70, ram_addr);
-        cart_busy <= !cart_busy && (ram_read[4] || ram_write[4]);
-        if (!cart_busy && ram_read[4])
-            cram_q <= {data_at(8'h8d, ram_addr + 1), data_at(8'h8d, ram_addr)};
+        cart_ack <= cart_req && !cart_ack;
+        cart_rvalid <= cart_ack && !cart_we;
+        if (cart_ack && !cart_we) begin
+            cart_mem_rdata <= {data_at(8'h8d, cart_byte_addr + 3), data_at(8'h8d, cart_byte_addr + 2),
+                               data_at(8'h8d, cart_byte_addr + 1), data_at(8'h8d, cart_byte_addr)};
+        end
         if ((ram_read[4] || ram_write[4]) && cart_size == 8'hff)
             $fatal(1, "Snapshot tried to access cartridge RAM on a RAM-less cartridge");
 
@@ -73,15 +88,22 @@ module tb_state_controller;
             register_writes <= register_writes + 1;
         end
         for (bank = 0; bank < 5; bank = bank + 1) begin
-            if (ram_write[bank] && (bank != 4 || !cart_busy)) begin
+            if (ram_write[bank] && bank != 4) begin
                 if (!checking_restore || ram_addr !== 20'(ram_writes[bank]))
                     $fatal(1, "Unexpected write to RAM region %d address %h, count %h", bank, ram_addr, ram_writes[bank]);
                 if (ram_wdata[7:0] !== data_at(8'(8'h19 + 8'h1d * bank), ram_addr))
                     $fatal(1, "Low byte mismatch in RAM region %d address %h: got %h", bank, ram_addr, ram_wdata[7:0]);
-                if (bank == 4 && ram_wdata[15:8] !== data_at(8'h8d, ram_addr + 1))
-                    $fatal(1, "Cartridge high byte mismatch at %h", ram_addr);
-                ram_writes[bank] <= ram_writes[bank] + (bank == 4 ? 2 : 1);
+                ram_writes[bank] <= ram_writes[bank] + 1;
             end
+        end
+        if (cart_ack && cart_we) begin : check_cart_write
+            reg [19:0] halfword;
+            halfword = cart_byte_addr + (cart_mem_be[2] ? 20'd2 : 20'd0);
+            if (!checking_restore || cart_mem_addr[20:15] !== 6'h30 || halfword !== 20'(ram_writes[4]))
+                $fatal(1, "Wrong restored cart RAM address %h (%h)", cart_mem_addr, halfword);
+            if (cart_mem_wdata !== {2{data_at(8'h8d, halfword + 1), data_at(8'h8d, halfword)}})
+                $fatal(1, "Wrong restored cart RAM data at %h: %h", halfword, cart_mem_wdata);
+            ram_writes[4] <= ram_writes[4] + 2;
         end
     end
 

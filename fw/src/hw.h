@@ -7,6 +7,7 @@
 #define REG_ID      IO(0x00)
 #define ID_CYRILLIC (1u << 9)
 #define ID_STATES   (1u << 10)
+#define ID_STATE_CRAM (1u << 11)
 #define REG_IN      IO(0x04)   // inputs, see K_*
 #define REG_MS      IO(0x08)   // milliseconds since start
 #define REG_STAT    IO(0x0C)   // [0] GBC mode [1] double speed [2] cart RAM written (clears) [4:3] newest framebuffer

@@ -100,7 +100,9 @@ On matching firmware and bitstream, select **System → Language → Russian**. 
 
 ## Instant save and restore
 
-With an experimental `SAVESTATES` bitstream, **Game → Save State** captures the next VBlank of a ROM-only game. **Load State** restores that capture. The snapshot lives in SDRAM and is available for the current game until another game is loaded or power is lost. During this stage the menu requires cartridge RAM, active cheats, and the link port or virtual printer to be absent.
+With an experimental `SAVESTATES` bitstream, **Game → Save State** captures a snapshot at VBlank and **Load State** restores it. The snapshot lives in SDRAM until another game loads or power is lost. ROM and RAM-only cartridges, MBC1, MBC2, MBC3 without RTC, and MBC5 are supported. Turn off active cheats, the link port, and the virtual printer to use this feature.
+
+Loading a state restores the live cartridge RAM. To also update the ordinary save file immediately, choose **Save Game**. Otherwise autosave waits for the game to write to cartridge RAM again.
 
 ## Input movies
 

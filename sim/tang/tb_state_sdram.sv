@@ -17,6 +17,14 @@ module tb_state_sdram;
     wire [20:0] state_mem_addr;
     wire [31:0] state_mem_wdata;
     wire [3:0] state_mem_be;
+    reg ss_cram_active = 0, ss_cram_rd = 0, ss_cram_wr = 0;
+    reg [19:0] ss_cram_addr = 0;
+    reg [15:0] ss_cram_wdata = 0;
+    wire [15:0] ss_cram_rdata;
+    wire ss_cram_busy, ss_cram_req, ss_cram_we, ss_cram_ack, ss_cram_rvalid;
+    wire [20:0] ss_cram_mem_addr;
+    wire [31:0] ss_cram_mem_wdata;
+    wire [3:0] ss_cram_mem_be;
 
     reg rv_req = 0, rv_we = 0;
     reg [20:0] rv_addr = CART_WORD;
@@ -42,6 +50,14 @@ module tb_state_sdram;
         .mem_we(state_we), .mem_addr(state_mem_addr), .mem_wdata(state_mem_wdata),
         .mem_be(state_mem_be), .mem_ack(state_ack), .mem_rdata(lp_rdata), .mem_rvalid(state_rvalid)
     );
+    state_cram snapshot_cram (
+        .clk(clk), .reset(reset), .active(ss_cram_active),
+        .cram_rd(ss_cram_rd), .cram_wr(ss_cram_wr), .cram_addr(ss_cram_addr), .cram_wdata(ss_cram_wdata),
+        .cram_rdata(ss_cram_rdata), .cram_busy(ss_cram_busy),
+        .mem_req(ss_cram_req), .mem_we(ss_cram_we), .mem_addr(ss_cram_mem_addr),
+        .mem_wdata(ss_cram_mem_wdata), .mem_be(ss_cram_mem_be), .mem_ack(ss_cram_ack),
+        .mem_rdata(lp_rdata), .mem_rvalid(ss_cram_rvalid)
+    );
     memsys arbiter (
         .clk(clk), .reset(reset), .lp_req(lp_req), .lp_ack(lp_ack), .lp_we(lp_we), .lp_addr(lp_addr),
         .lp_wdata(lp_wdata), .lp_be(lp_be), .lp_rdata(lp_rdata), .lp_rvalid(lp_rvalid),
@@ -50,6 +66,9 @@ module tb_state_sdram;
         .rv_ack(rv_ack), .rv_rvalid(rv_rvalid), .line_req_tgl(line_req), .line_req_no(8'd0), .rd_buf(2'd0),
         .state_req(state_req), .state_we(state_we), .state_addr(state_mem_addr), .state_wdata(state_mem_wdata),
         .state_be(state_mem_be), .state_ack(state_ack), .state_rvalid(state_rvalid),
+        .state_cram_req(ss_cram_req), .state_cram_we(ss_cram_we), .state_cram_addr(ss_cram_mem_addr),
+        .state_cram_wdata(ss_cram_mem_wdata), .state_cram_be(ss_cram_mem_be),
+        .state_cram_ack(ss_cram_ack), .state_cram_rvalid(ss_cram_rvalid),
         .vclk(clk), .lb_raddr(8'd79), .lb_q(lb_q)
     );
     sdram_ctrl #(.INIT_WAIT(12)) controller (
@@ -77,6 +96,20 @@ module tb_state_sdram;
         state_addr = 'x;
         state_be = 'x;
         wait (state_done);
+    endtask
+
+    task cram_access(input bit read_op, input [19:0] target, input [15:0] value);
+        @(negedge clk);
+        ss_cram_addr = target;
+        ss_cram_wdata = value;
+        ss_cram_rd = read_op;
+        ss_cram_wr = !read_op;
+        @(posedge clk);
+        if (!ss_cram_busy) $fatal(1, "Cart RAM request must be acknowledged by asserting busy");
+        @(negedge clk);
+        ss_cram_rd = 0;
+        ss_cram_wr = 0;
+        wait (!ss_cram_busy);
     endtask
 
     task firmware_read(input [20:0] target, input [31:0] expected);
@@ -134,7 +167,26 @@ module tb_state_sdram;
         if (state_rdata !== 64'h8877665544332211) $fatal(1, "Last aligned word pair must be accessible");
         snapshot_access(1, {5'b00000, FB_WORD}, 0, 0);
         if (state_rdata !== 0 || !state_done) $fatal(1, "Invalid snapshot read must finish with an empty header");
-        $display("Snapshot SDRAM lane masks, bounds and shared bus passed");
+
+        ss_cram_active = 1;
+        cram_access(1, 0, 0);
+        if (ss_cram_rdata !== 16'h5abe) $fatal(1, "Normal cart write missing in the snapshot");
+        cram_access(1, 2, 0);
+        if (ss_cram_rdata !== 16'hcafe) $fatal(1, "Wrong upper cart RAM lane");
+        fork
+            cram_access(0, 2, 16'h8b37);
+            snapshot_access(1, LAST, 0, 0);
+        join
+        if (state_rdata !== 64'h8877665544332211) $fatal(1, "Concurrent CRAM request corrupted snapshot read");
+        cram_access(0, 20'h1fffe, 16'h3456);
+        cram_access(1, 20'h1fffe, 0);
+        if (ss_cram_rdata !== 16'h3456) $fatal(1, "Last cart RAM halfword could not be restored");
+        cram_access(0, 20'h20000, 16'hffff);
+        cram_access(0, 1, 16'hffff);
+        firmware_read(CART_WORD, 32'h8b375abe);
+        snapshot_access(1, FIRST, 0, 0);
+        if (state_rdata !== 64'haabbccdd55667788) $fatal(1, "Cart RAM writing touched snapshot storage");
+        $display("Snapshot SDRAM and cartridge RAM passed lane masks, address bounds and arbitration");
         $finish;
     end
     initial #40000 $fatal(1, "Snapshot bus timed out");

@@ -40,6 +40,13 @@ module memsys #(
     input       [3:0] state_be,
     output            state_ack,
     output            state_rvalid,
+    input             state_cram_req,
+    input             state_cram_we,
+    input      [20:0] state_cram_addr,
+    input      [31:0] state_cram_wdata,
+    input       [3:0] state_cram_be,
+    output            state_cram_ack,
+    output            state_cram_rvalid,
 `endif
 
     // line requests from the video domain (toggle + line number)
@@ -60,7 +67,7 @@ wire line_start = lr_sync[2] ^ lr_sync[1];
 
 `ifdef SAVESTATES
 localparam CLIENT_BITS = 3;
-localparam [CLIENT_BITS-1:0] C_STATE = 4;
+localparam [CLIENT_BITS-1:0] C_STATE = 4, C_STATE_CRAM = 5;
 `else
 localparam CLIENT_BITS = 2;
 `endif
@@ -93,8 +100,8 @@ wire rd_want = rd_active && rd_issue != 7'd80;
 reg state_was_last;
 always @(posedge clk) begin
     if (reset) state_was_last <= 0;
-    else if (lp_ack && (sel_q == C_STATE || sel_q == C_RV))
-        state_was_last <= sel_q == C_STATE;
+    else if (lp_ack && (sel_q == C_STATE || sel_q == C_STATE_CRAM || sel_q == C_RV))
+        state_was_last <= sel_q != C_RV;
 end
 `endif
 always @* begin
@@ -102,7 +109,8 @@ always @* begin
     else if (rd_want)                   sel = C_RD;
     else if (!wq_empty)                 sel = C_WQ;
 `ifdef SAVESTATES
-    else if (state_req && (!rv_req || !state_was_last)) sel = C_STATE;
+    else if ((state_req || state_cram_req) && (!rv_req || !state_was_last))
+        sel = state_cram_req ? C_STATE_CRAM : C_STATE;
 `endif
     else if (rv_req)                    sel = C_RV;
     else                                sel = C_NONE;
@@ -123,6 +131,12 @@ always @* begin
             lp_wdata = state_wdata;
             lp_we = state_we;
             lp_be = state_be;
+        end
+        C_STATE_CRAM: begin
+            lp_addr = state_cram_addr;
+            lp_wdata = state_cram_wdata;
+            lp_we = state_cram_we;
+            lp_be = state_cram_be;
         end
 `endif
         default: begin lp_addr = FB_BASE_W | {5'd0, rd_buf, rd_base + rd_issue}; lp_wdata = 32'd0; end
@@ -146,6 +160,8 @@ assign rv_rvalid = lp_rvalid && rd_owner == C_RV;
 `ifdef SAVESTATES
 assign state_ack = lp_ack && sel_q == C_STATE;
 assign state_rvalid = lp_rvalid && rd_owner == C_STATE;
+assign state_cram_ack = lp_ack && sel_q == C_STATE_CRAM;
+assign state_cram_rvalid = lp_rvalid && rd_owner == C_STATE_CRAM;
 `endif
 
 

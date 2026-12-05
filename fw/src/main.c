@@ -2165,8 +2165,19 @@ static void build_browser(void) {
 #include "movie.inc"
 
 static int snapshot_available(void) {
-    return (REG_ID & ID_STATES) && game.loaded && game.cart_type == 0 &&
-           !game.save_bytes && !npatch && !set.link_en && !set.vprinter && !demo_running;
+    uint32_t features = REG_ID;
+    if (!(features & ID_STATES) || !game.loaded || game.ram_code > 5 ||
+        npatch || set.link_en || set.vprinter || demo_running) return 0;
+    if (!(features & ID_STATE_CRAM)) return game.cart_type == 0;
+    switch (game.cart_type) {
+    case 0x00: case 0x08: case 0x09:                         // unbanked ROM/RAM
+    case 0x01: case 0x02: case 0x03: case 0x05: case 0x06:   // MBC1, MBC2
+    case 0x11: case 0x12: case 0x13:                         // MBC3 without RTC
+    case 0x19: case 0x1a: case 0x1b: case 0x1c: case 0x1d: case 0x1e:  // MBC5
+        return 1;
+    default:
+        return 0;
+    }
 }
 
 static void snapshot_run(int restore) {
@@ -2192,7 +2203,15 @@ static void snapshot_run(int restore) {
         while ((REG_STATE & 1) && ms_now() - start < 1000) wait_ms(1);
         uint32_t result = REG_STATE;
         if (result & 1) status = "Snapshot timed out";
-        else if (restore) status = result & 2 ? "State loaded" : "Invalid snapshot";
+        else if (restore) {
+            if (result & 2) {
+                // Pre-restore writes no longer describe the restored cartridge RAM.
+                // Leave the disk/flash save alone until the game next writes or the user saves.
+                stat_read();
+                game.save_pending = 0;
+                status = "State loaded";
+            } else status = "Invalid snapshot";
+        }
         else {
             game.snapshot_model = (uint8_t)model;
             game.snapshot_valid = header[0] != 0 && header[1] == 0xB0CAu;

@@ -217,7 +217,7 @@ assign movie_buttons = 0;
 `endif
 `ifdef SAVESTATES
 `ifndef NO_CORE
-localparam IO_STATES = 16'h0400;
+localparam IO_STATES = 16'h0c00;
 `else
 localparam IO_STATES = 16'h0000;
 `endif

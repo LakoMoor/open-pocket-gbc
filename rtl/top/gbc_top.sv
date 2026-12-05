@@ -365,6 +365,10 @@ wire        ss_ena, ss_rnw, ss_done;
 wire [25:0] ss_addr;
 wire [63:0] ss_wdata, ss_rdata;
 wire  [7:0] ss_be;
+wire  [7:0] snapshot_ram_size;
+wire [19:0] ss_cram_addr;
+wire [15:0] ss_cram_wdata, ss_cram_rdata;
+wire        ss_cram_rd, ss_cram_wr, ss_cram_busy;
 `endif
 
 wire [7:0] live_joy = {game_btn[5], game_btn[4], game_btn[6], game_btn[7],
@@ -394,7 +398,7 @@ gb u_gb (
     .gg_reset(1'b0), .gg_en(1'b0), .gg_code(129'd0), .gg_available(),
     .sc_int_clock2(ser_int), .serial_clk_in(ser_clk_in), .serial_clk_out(ser_clk_out), .serial_data_in(ser_din), .serial_data_out(ser_dout),
 `ifdef SAVESTATES
-    .increaseSSHeaderCount(1'b1), .cart_ram_size(8'hff),
+    .increaseSSHeaderCount(1'b1), .cart_ram_size(snapshot_ram_size),
     .save_state(state_save && !gb_reset && !movie_enable), .load_state(state_load && !gb_reset && !movie_enable),
     .savestate_number(state_slot), .state_busy(state_busy),
     .sleep_savestate(state_sleep), .savestate_ovr(),
@@ -407,16 +411,19 @@ gb u_gb (
 `endif
     .SaveStateExt_Din(ss_ext_din), .SaveStateExt_Adr(ss_ext_adr), .SaveStateExt_wren(ss_ext_wren),
     .SaveStateExt_rst(ss_ext_rst), .SaveStateExt_Dout(ss_ext_dout),
-    .Savestate_CRAMAddr(), .Savestate_CRAMRdEn(), .Savestate_CRAMRWrEn(), .Savestate_CRAMWriteData(),
-    .Savestate_CRAMReadData(16'd0),
 `ifdef SAVESTATES
+    .Savestate_CRAMAddr(ss_cram_addr), .Savestate_CRAMRdEn(ss_cram_rd), .Savestate_CRAMRWrEn(ss_cram_wr),
+    .Savestate_CRAMWriteData(ss_cram_wdata), .Savestate_CRAMReadData(ss_cram_rdata),
+    .savestate_sdram_busy(ss_cram_busy),
     .SAVE_out_Din(ss_wdata), .SAVE_out_Dout(ss_rdata), .SAVE_out_Adr(ss_addr),
     .SAVE_out_rnw(ss_rnw), .SAVE_out_ena(ss_ena), .SAVE_out_be(ss_be), .SAVE_out_done(ss_done),
 `else
+    .Savestate_CRAMAddr(), .Savestate_CRAMRdEn(), .Savestate_CRAMRWrEn(), .Savestate_CRAMWriteData(),
+    .Savestate_CRAMReadData(16'd0), .savestate_sdram_busy(1'b0),
     .SAVE_out_Din(), .SAVE_out_Dout(64'd0), .SAVE_out_Adr(), .SAVE_out_rnw(), .SAVE_out_ena(),
     .SAVE_out_be(), .SAVE_out_done(1'b0),
 `endif
-    .savestate_sdram_busy(1'b0), .rewind_on(1'b0), .rewind_active(1'b0)
+    .rewind_on(1'b0), .rewind_active(1'b0)
 );
 
 wire [22:0] mbc_addr;
@@ -443,6 +450,9 @@ cart_top u_cart (
     .is_cram_addr(is_cram_addr), .cram_rd(cram_rd), .cram_wr(cram_wr), .cram_bram_wr(), .cram_addr(cram_addr),
     .cart_download(loading),
     .ram_mask_file(), .ram_size(cart_ram_size), .has_save(), .bram_save(),
+`ifdef SAVESTATES
+    .snapshot_ram_size(snapshot_ram_size),
+`endif
     .isGBC_game(isGBC_game), .isSGB_game(),
     .ioctl_download(loading), .ioctl_wr(ioctl_wr), .ioctl_addr(ioctl_addr), .ioctl_dout(ioctl_dout), .ioctl_wait(),
     .bk_wr(1'b0), .bk_rtc_wr(1'b0), .bk_addr(17'd0), .bk_data(16'd0), .bk_q(), .img_size(64'd0),
@@ -464,6 +474,7 @@ cart_top u_cart (
 assign sdram_rd = 1'b1;
 `ifdef SAVESTATES
 assign {ss_ena, ss_rnw, ss_addr, ss_wdata, ss_be} = '0;
+assign {ss_cram_addr, ss_cram_wdata, ss_cram_rd, ss_cram_wr} = '0;
 assign state_sleep = 1'b0;
 assign {state_busy, state_loaded} = '0;
 `endif
@@ -550,12 +561,24 @@ wire state_req, state_we, state_ack, state_rvalid;
 wire [20:0] state_addr;
 wire [31:0] state_wdata;
 wire  [3:0] state_be;
+wire state_cram_req, state_cram_we, state_cram_ack, state_cram_rvalid;
+wire [20:0] state_cram_addr;
+wire [31:0] state_cram_wdata;
+wire  [3:0] state_cram_be;
 state_sdram u_state_sdram (
     .clk(clk_sys), .reset(gb_reset), .state_ena(ss_ena), .state_rnw(ss_rnw),
     .state_addr(ss_addr), .state_wdata(ss_wdata), .state_be(ss_be),
     .state_rdata(ss_rdata), .state_done(ss_done),
     .mem_req(state_req), .mem_we(state_we), .mem_addr(state_addr), .mem_wdata(state_wdata),
     .mem_be(state_be), .mem_ack(state_ack), .mem_rdata(lp_rdata), .mem_rvalid(state_rvalid)
+);
+state_cram #(.CRAM_BASE(CRAM_BASE)) u_state_cram (
+    .clk(clk_sys), .reset(gb_reset), .active(state_sleep && paused),
+    .cram_rd(ss_cram_rd), .cram_wr(ss_cram_wr), .cram_addr(ss_cram_addr),
+    .cram_wdata(ss_cram_wdata), .cram_rdata(ss_cram_rdata), .cram_busy(ss_cram_busy),
+    .mem_req(state_cram_req), .mem_we(state_cram_we), .mem_addr(state_cram_addr),
+    .mem_wdata(state_cram_wdata), .mem_be(state_cram_be), .mem_ack(state_cram_ack),
+    .mem_rdata(lp_rdata), .mem_rvalid(state_cram_rvalid)
 );
 `endif
 memsys #(.FB_BASE_W(FB_BASE_W)) u_mem (
@@ -568,6 +591,9 @@ memsys #(.FB_BASE_W(FB_BASE_W)) u_mem (
 `ifdef SAVESTATES
     .state_req(state_req), .state_we(state_we), .state_addr(state_addr),
     .state_wdata(state_wdata), .state_be(state_be), .state_ack(state_ack), .state_rvalid(state_rvalid),
+    .state_cram_req(state_cram_req), .state_cram_we(state_cram_we), .state_cram_addr(state_cram_addr),
+    .state_cram_wdata(state_cram_wdata), .state_cram_be(state_cram_be),
+    .state_cram_ack(state_cram_ack), .state_cram_rvalid(state_cram_rvalid),
 `endif
     .line_req_tgl(line_req_tgl), .line_req_no(line_req_no), .rd_buf(rd_buf),
     .vclk(clk_p), .lb_raddr(lb_raddr), .lb_q(lb_q)
