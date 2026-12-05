@@ -1,7 +1,7 @@
 // Replacements for MiSTer-only parts of the Gameboy core.
 // Savestates, rewind and cheat codes are not used on Tang Nano 20K.
 
-// Savestate register: keeps its default value, reloaded while BUS_rst is high.
+// The state bus reads live core registers and stages restored values separately.
 module eReg_SavestateV #(
     parameter index = 0,
     parameter Adr   = 0,
@@ -18,8 +18,22 @@ module eReg_SavestateV #(
     input  [upper:lower] Din,
     output [upper:lower] Dout
 );
+`ifdef SAVESTATES
+    localparam [9:0] ADDRESS = 10'(Adr + index);
+    reg [upper:lower] restore_data = def[upper:lower];
+    wire selected = BUS_Adr == ADDRESS;
+
+    always @(posedge clk) begin
+        if (BUS_rst) restore_data <= def[upper:lower];
+        else if (selected && BUS_wren) restore_data <= BUS_Din[upper:lower];
+    end
+
+    assign BUS_Dout = selected ? (64'(Din) << lower) : 64'd0;
+    assign Dout = restore_data;
+`else
     assign BUS_Dout = 64'd0;
     assign Dout = def[upper:lower];
+`endif
 endmodule
 
 // Savestate controller: only passes reset through.

@@ -1,5 +1,6 @@
 // Generic RAMs replacing the Altera altsyncram wrappers (dpram.vhd / spram.vhd).
-// Only port A is implemented: port B of the original was used for savestates.
+// Port B is enabled in SAVESTATES builds. The core pauses normal writes during
+// state transfer, so the two ports never write the same location concurrently.
 // Read is synchronous with write-through, like altsyncram NEW_DATA_NO_NBE_READ.
 //
 // The MiSTer core clocks some RAMs with clk_sys & ce. Because ce is produced on the
@@ -38,10 +39,21 @@ module dpram #(
         end
     end
 
-    assign q_b = {data_width{1'b0}};
+`ifdef SAVESTATES
+    reg [data_width-1:0] state_q;
+    always @(posedge clock_b) begin
+        if (clken_b) begin
+            if (wren_b) mem[address_b] <= data_b;
+            state_q <= wren_b ? data_b : mem[address_b];
+        end
+    end
+    assign q_b = state_q;
+`else
+    assign q_b = '0;
+`endif
 endmodule
 
-// Same as dpram (port A only), forced into block RAM.
+// Same as dpram, forced into block RAM.
 module dpram_blk #(
     parameter addr_width = 8,
     parameter data_width = 8
@@ -74,7 +86,18 @@ module dpram_blk #(
         end
     end
 
-    assign q_b = {data_width{1'b0}};
+`ifdef SAVESTATES
+    reg [data_width-1:0] state_q;
+    always @(posedge clock_b) begin
+        if (clken_b) begin
+            if (wren_b) mem[address_b] <= data_b;
+            state_q <= wren_b ? data_b : mem[address_b];
+        end
+    end
+    assign q_b = state_q;
+`else
+    assign q_b = '0;
+`endif
 endmodule
 
 // Boot ROM: 4 KB, CGB at $000-$8FF, DMG at $900, SGB at $A00 (SameBoy based, MIT).
