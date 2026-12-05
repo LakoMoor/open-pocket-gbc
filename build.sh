@@ -12,6 +12,11 @@ TOP=${1:-gbc_top}
 OUT=${OUT_DIR:-build/$TOP}
 mkdir -p "$OUT"
 
+minimal=0
+if [[ " ${DEFS:-} " =~ [[:space:]](-D[[:space:]]*MINIMAL)([[:space:]]|=) ]]; then
+    minimal=1
+fi
+
 case "$TOP" in
   hdmi_test_top)
     SRCS="rtl/board/gowin_prims.v rtl/top/hdmi_test_top.sv rtl/board/pll_hdmi.v rtl/board/pll_gb.v rtl/sys/sdram_ctrl.sv rtl/hdmi/*.sv"
@@ -32,6 +37,11 @@ else
   echo "== yosys ($TOP)"
   SL="--compat vcs --allow-use-before-declare --relax-enum-conversions --allow-merging-ansi-ports --allow-dup-initial-drivers --ignore-assertions"
   GHDL_NETLISTS=""
+  LUT_MAP=""
+  wide_luts=1
+  # Full can use the fabric more evenly when the mapper avoids wide-LUT chains.
+  if [ "$TOP" = gbc_top ] && [ "$minimal" = 0 ]; then wide_luts=0; fi
+  if [ "${GOWIN_WIDE_LUTS:-$wide_luts}" = 0 ]; then LUT_MAP="-nowidelut"; fi
   [ "$TOP" = gbc_top ] && GHDL_NETLISTS="read_verilog -overwrite rtl/gen/GBse.v rtl/gen/gbc_snd.v;"
   if [ "$TOP" = gbc_top ] && [[ " ${DEFS:-} " =~ [[:space:]](-D[[:space:]]*SAVESTATES)([[:space:]]|=) ]]; then
     bash tools/gen_vhdl.sh --savestates "$OUT"
@@ -41,7 +51,7 @@ else
     read_slang $SL --top $TOP -D SYNTHESIS ${DEFS:-} -I rtl/gb -I rtl/sys $SRCS;
     $GHDL_NETLISTS
     hierarchy -top $TOP;
-    synth_gowin -top $TOP -family gw2a -json $OUT/synth.json;
+    synth_gowin $LUT_MAP -top $TOP -family gw2a -json $OUT/synth.json;
     tee -o $OUT/stat.txt stat
   "
 fi
@@ -51,7 +61,7 @@ fi
 sdc=rtl/board/clocks480.sdc
 if [ "$TOP" = hdmi_test_top ] || [[ " ${DEFS:-} " =~ [[:space:]](-D[[:space:]]*VIDEO_720P)([[:space:]]|=) ]]; then
     sdc=rtl/board/clocks.sdc
-elif [[ " ${DEFS:-} " =~ [[:space:]](-D[[:space:]]*MINIMAL)([[:space:]]|=) ]]; then
+elif [ "$minimal" = 1 ]; then
     sdc=rtl/board/clocks_min.sdc
 fi
 
@@ -59,8 +69,10 @@ echo "== nextpnr"
 # The design is close to full: when placement fails, try other placer seeds.
 rm -f "$OUT/pnr.json"                       # never pack a stale placement
 PLACED=0
+placement_timeout=1024
+if [ "$TOP" = gbc_top ] && [ "$minimal" = 0 ]; then placement_timeout=4096; fi
 for SEED in ${SEEDS:-1 42 7 21 3 99 1234 5 13 77 256 8}; do
-  if nextpnr-himbaechel -q -l "$OUT/nextpnr.log" --json "$OUT/synth.json" --write "$OUT/pnr.json"       --device GW2AR-LV18QN88C8/I7 --vopt family=GW2A-18C --vopt cst=rtl/board/tangnano20k.cst       ${PNR_OPTS---pre-pack rtl/board/place.py --sdc $sdc --vopt ioreg_in_iob} ${NEXTPNR_EXTRA---placer-heap-cell-placement-timeout 1024}       --timing-allow-fail --seed $SEED; then
+  if nextpnr-himbaechel -q -l "$OUT/nextpnr.log" --json "$OUT/synth.json" --write "$OUT/pnr.json"       --device GW2AR-LV18QN88C8/I7 --vopt family=GW2A-18C --vopt cst=rtl/board/tangnano20k.cst       ${PNR_OPTS---pre-pack rtl/board/place.py --sdc $sdc --vopt ioreg_in_iob} ${NEXTPNR_EXTRA---placer-heap-cell-placement-timeout $placement_timeout}       --timing-allow-fail --seed $SEED; then
     echo "placed with seed $SEED"; PLACED=1; break
   fi
   echo "seed $SEED failed"

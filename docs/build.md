@@ -66,6 +66,8 @@ The workflow does not make failing RTL placeable by itself. FPGA attempts are bo
 
 Set `OUT_DIR` to keep separate build variants, for example `OUT_DIR=build/gbc_top_1.9 ./build.sh gbc_top`. Each directory keeps its own synthesis, placement and packed bitstream; Full and Minimal builds no longer need to overwrite each other's output. Use `REUSE_SYNTH=1` with the same output directory, top, and feature defines to try another seed without repeating synthesis.
 
+Full builds default to LUT4-only mapping. Use `GOWIN_WIDE_LUTS=1` to compare wide LUTs, or `GOWIN_WIDE_LUTS=0` to try LUT4-only mapping in a Minimal build. Use a fresh output directory when changing the mapping.
+
 The flow:
 
 1. `read_slang` reads all SystemVerilog/Verilog sources listed in `rtl/files.f`.
