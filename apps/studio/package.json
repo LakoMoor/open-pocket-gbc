@@ -17,6 +17,7 @@
     "npmRebuild": false,
     "files": [
       "main.js",
+      "serial_screen.js",
       "preload.js",
       "renderer/**",
       "sim/**",

@@ -271,15 +271,44 @@ function liveRender() {
   }
   if (live.osdFlags & 1) liveDrawCells(li, 128, 128, live.lcd, 16, 12, 0, 4, 1);
   lg.putImageData(li, 0, 0);
-  $('#livefps').textContent = `live · ${live.fps.toFixed(0)} fps`;
+  if (live.ready) {
+    $('#liveshot').disabled = $('#liverec').disabled = false;
+    const fps = live.fps ? ` · ${live.fps.toFixed(0)} fps` : '';
+    $('#livefps').textContent = `live${fps}${live.slow ? ' · 115200 baud' : ''}`;
+  }
 }
 requestAnimationFrame(liveRender);
+function liveStatus({ phase, slow, message }) {
+  const active = phase === 'waiting' || phase === 'live';
+  live.ready = phase === 'live';
+  live.slow = !!slow;
+  $('#auto').checked = active;
+  $('#fast-uart').disabled = active;
+  $('#liveshot').hidden = $('#liverec').hidden = !active;
+  $('#livesndl').hidden = !active || live.slow;
+  $('#liveshot').disabled = $('#liverec').disabled = true;
+  if (phase === 'waiting') {
+    live.frames = live.fps = 0;
+    live.t = performance.now();
+    $('#livefps').textContent = slow ? 'Waiting for video at 115200 baud…' : 'Waiting for UART video…';
+  } else if (phase === 'live') {
+    live.dirty = true;
+  } else {
+    stopRecording();
+    $('#livefps').textContent = message || '';
+    if (message) log(message + '\n');
+  }
+}
+S.on('screen-state', liveStatus);
+$('#fast-uart-option').hidden = !S.isMac;
 $('#auto').onchange = async e => {
-  const ok = await S.screen(e.target.checked);
-  if (!ok) { e.target.checked = false; log('(no board on USB)\n'); return; }
-  $('#livefps').textContent = e.target.checked ? 'waiting for the picture (bitstream 1.3, firmware 1.3 or newer)…' : '';
-  $('#liveshot').hidden = $('#liverec').hidden = $('#livesndl').hidden = !e.target.checked;
-  if (!e.target.checked && rec) rec.stop();
+  e.target.disabled = true;
+  try {
+    if (!(await S.screen(e.target.checked, $('#fast-uart').checked)))
+      liveStatus({ phase: 'error', message: 'Video unavailable. Check the USB connection.' });
+  } catch (error) {
+    liveStatus({ phase: 'error', message: error.message });
+  } finally { e.target.disabled = false; }
 };
 // the game 3x and the HDMI picture with the menu, as PNG files
 $('#liveshot').onclick = async () => {
@@ -292,20 +321,51 @@ $('#liveshot').onclick = async () => {
   const f = await S.savePngs([['', b64(c)], ['_hdmi', b64($('#osd'))]]);
   if (f) log(`screenshot: ${f}\n`);
 };
-// recording: the HDMI view (game and menu) as WebM, 30 fps
+// Record the composed HDMI view after the first UART frame has rendered.
 let rec = null;
+function stopRecording() {
+  if (rec && rec.state !== 'inactive') rec.stop();
+}
+function recordingStatus(active) {
+  $('#liverec').textContent = active ? '■ Stop' : 'Record';
+  $('#liverec').classList.toggle('on', active);
+}
 $('#liverec').onclick = () => {
-  if (rec) { rec.stop(); return; }
-  const chunks = [];
-  rec = new MediaRecorder($('#osd').captureStream(30), { mimeType: 'video/webm;codecs=vp9', videoBitsPerSecond: 4e6 });
-  rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
-  rec.onstop = async () => {
-    rec = null; $('#liverec').textContent = 'Record'; $('#liverec').classList.remove('on');
-    const f = await S.saveVideo(await new Blob(chunks, { type: 'video/webm' }).arrayBuffer());
-    if (f) log(`video: ${f}\n`);
-  };
-  rec.start(1000);
-  $('#liverec').textContent = '■ Stop'; $('#liverec').classList.add('on');
+  if (rec) { stopRecording(); return; }
+  if (!live.ready) return;
+  let stream;
+  try {
+    const mimeType = ['video/webm;codecs=vp8', 'video/webm;codecs=vp9', 'video/webm']
+      .find(type => MediaRecorder.isTypeSupported(type));
+    if (!mimeType) throw new Error('WebM recording is unavailable on this system.');
+    stream = $('#osd').captureStream(30);
+    const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 4e6 });
+    const chunks = [];
+    let failed = false;
+    recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+    recorder.onerror = e => {
+      failed = true;
+      log(`Video recording failed: ${e.error?.message || 'encoder error'}\n`);
+    };
+    recorder.onstop = async () => {
+      for (const track of stream.getTracks()) track.stop();
+      rec = null;
+      recordingStatus(false);
+      if (failed) return;
+      if (!chunks.length) { log('No video frames were recorded.\n'); return; }
+      try {
+        const bytes = await new Blob(chunks, { type: recorder.mimeType }).arrayBuffer();
+        const file = await S.saveVideo(bytes);
+        if (file) log(`video: ${file}\n`);
+      } catch (error) { log(`Could not save video: ${error.message}\n`); }
+    };
+    recorder.start(1000);
+    rec = recorder;
+    recordingStatus(true);
+  } catch (error) {
+    stream?.getTracks().forEach(track => track.stop());
+    log(`Video recording failed: ${error.message}\n`);
+  }
 };
 
 // ---------------------------------------------------------------- board settings

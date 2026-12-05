@@ -7,6 +7,7 @@ const os = require('os');
 const https = require('https');
 const { spawn, execFile } = require('child_process');
 const { SerialPort } = require('serialport');
+const { ScreenSession } = require('./serial_screen');
 
 const REPO = 'LakoMoor/open-pocket-gbc';
 const USER_DATA = app.getPath('userData');
@@ -92,9 +93,10 @@ function runLoader(args, label, step, steps) {
 
 // Install over the USB-UART (firmware 1.5+, docs/remote.md "Update over USB"): no JTAG driver needed.
 let updRx = null;                          // while set, onData hands the raw bytes here
+let cfgActive = false;
 async function uartUpdate(data, fpga, label, step, steps) {
   if (!(await connect())) throw new Error('no board on USB');
-  if (scrOn) { screen(false); await sleep(800); }
+  await screenLink?.stop();
   const job = (pct, phase) => send('job', { state: 'step', label, step, steps, pct, phase });
   job(0, 'Starting (USB serial)');
   let text = '', replies = [];
@@ -148,12 +150,13 @@ async function uartUpdate(data, fpga, label, step, steps) {
 // ---------------------------------------------------------------- board settings ('Z', firmware 1.6+)
 // lines in lower case only: upper case letters are remote key presses
 async function cfgSession(lines, until) {
-  if (busy || updRx) throw new Error('Another transfer or settings request is running.');
-  if (!(await connect())) throw new Error('no board on USB');
-  if (scrOn) { screen(false); await sleep(800); }
+  if (busy || updRx || cfgActive) throw new Error('Another transfer or settings request is running.');
+  cfgActive = true;
   let text = '';
-  updRx = d => { text += d.toString('latin1'); };
   try {
+    if (!(await connect())) throw new Error('no board on USB');
+    await screenLink?.stop();
+    updRx = d => { text += d.toString('latin1'); };
     const t0 = Date.now();
     while (!text.includes('#CFG')) {
       if (Date.now() - t0 > 5000) throw new Error('the board did not answer: settings over USB need firmware 1.6 or newer');
@@ -171,7 +174,11 @@ async function cfgSession(lines, until) {
     port.write('bye\n');
     await sleep(100);
     return out;
-  } finally { if (port && port.isOpen) port.write(']0'); updRx = null; }
+  } finally {
+    if (updRx && port?.isOpen) port.write(']0');
+    updRx = null;
+    cfgActive = false;
+  }
 }
 const CFG_PAGES = ['Display', 'Audio', 'Controls', 'System', 'Power'];
 ipcMain.handle('cfg-list', async () => {
@@ -309,7 +316,7 @@ async function writeSd(drive, src) {
 }
 
 // ---------------------------------------------------------------- serial port
-let port = null, rx = '', dumpWait = null;
+let port = null, connecting = null, screenLink = null, rx = '', dumpWait = null;
 async function findPort() {
   const list = await SerialPort.list();
   const matches = list.filter(p => (p.vendorId || '').toLowerCase() === '0403' && (p.productId || '').toLowerCase() === '6010');
@@ -323,53 +330,44 @@ async function findPort() {
   }
   return device || null;
 }
-async function connect() {
-  if (port && port.isOpen) return true;
-  const p = await findPort();
-  if (!p) return false;
+function connect() {
+  if (port?.isOpen) return Promise.resolve(true);
+  if (!connecting) connecting = openPort().finally(() => { connecting = null; });
+  return connecting;
+}
+
+async function openPort() {
+  const device = await findPort();
+  if (!device) return false;
   return new Promise(resolve => {
-    port = new SerialPort({ path: p, baudRate: 115200 }, err => {
-      if (err) { log(`serial: ${err.message}\n`); port = null; return resolve(false); }
+    const serial = new SerialPort({ path: device, baudRate: 115200 }, err => {
+      if (err) { log(`serial: ${err.message}\n`); return resolve(false); }
+      rx = '';
+      port = serial;
+      screenLink = new ScreenSession(serial, {
+        resetParser, readPackets: onBinary,
+        status: (phase, detail) => send('screen-state', { phase, ...detail })
+      });
       send('status', null);
       resolve(true);
     });
-    port.on('data', onData);
-    port.on('close', () => { port = null; scrOn = false; scrFast = false; send('status', null); });
-    port.on('error', e => log(`serial: ${e.message}\n`));
+    serial.on('data', data => { if (port === serial) onData(data); });
+    serial.on('close', () => {
+      if (port !== serial) return;
+      screenLink?.disconnect();
+      screenLink = port = null;
+      send('status', null);
+    });
+    serial.on('error', e => log(`serial: ${e.message}\n`));
   });
 }
-// ---- live screen: 'W' makes the firmware switch to ~2 Mbaud and stream the picture (fw scr_poll);
-// rows come as 'R' (word PackBits without a length) and are handed on as 'G' packets
-let scrOn = false, scrFast = false, scrTimer = null, scrPk = [];
+
+// Rows come as 'R' (word PackBits without a length) or 'M' from the FPGA encoder.
+let scrPk = [];
 const pk = { st: 0, type: 0, len: 0, pos: 0, buf: null };
-function screen(on) {
-  if (on === scrOn) return;
-  scrOn = on;
-  if (on) {
-    port.write('W');
-    // the firmware keeps only the last byte: until it answers send 'W' only, then '.' to keep it alive
-    // (firmware 1.3 knows only 'V' and 'G' rows: after ~2 s without an answer ask with 'V')
-    let n = 0, ask = 0;
-    scrTimer = setInterval(() => {
-      if (!port || !port.isOpen) return;
-      if (scrFast) { if (++n % 2 === 0) port.write('.'); }
-      else port.write(++ask > 6 && ask % 2 ? 'V' : 'W');
-    }, 330);
-  } else {
-    clearInterval(scrTimer); scrTimer = null;
-    // back to 115200 only once the stream is quiet: data at 2 Mbaud into a port at 115200 can hang
-    // the BL616 (the firmware finishes the frame it is sending)
-    if (port && port.isOpen) {
-      port.write('v');
-      const t0 = Date.now();
-      const done = () => {
-        if (Date.now() - lastRx < 150 && Date.now() - t0 < 2000) { setTimeout(done, 30); return; }
-        if (port && port.isOpen) port.update({ baudRate: 115200 });
-        scrFast = false;
-      };
-      setTimeout(done, 60);
-    }
-  }
+function resetParser() {
+  pk.st = 0;
+  scrPk = [];
 }
 // a row of 80 words as a 'G' packet: two literal runs (128 + 32 pixels)
 function wordsToG(y, w) {
@@ -385,7 +383,7 @@ function onBinary(d) {
       case 1: pk.type = v; pk.st = v === 82 ? 10 : v === 77 ? 20 : 2; break;
       case 2: pk.len = v; pk.st = 3; break;
       case 3: pk.len |= v << 8; pk.pos = 0; pk.buf = new Uint8Array(pk.len); pk.st = pk.len ? 4 : 0; if (!pk.len) scrPk.push([pk.type, pk.buf]); break;
-      case 4: pk.buf[pk.pos++] = v; if (pk.pos === pk.len) { scrPk.push([pk.type, pk.buf]); pk.st = 0; if (pk.type === 70 || pk.type === 65) { send('scr', scrPk); scrPk = []; } } break;
+      case 4: pk.buf[pk.pos++] = v; if (pk.pos === pk.len) { scrPk.push([pk.type, pk.buf]); pk.st = 0; if (pk.type === 70 || pk.type === 65) { send('scr', scrPk); scrPk = []; } if (pk.type === 70 && pk.len === 2) screenLink?.frame(); } break;
       // 'R': y, then PackBits over the row's 80 words (c < 128: c + 1 literal words, else c - 126
       // copies of one word), handed on as a 'G' row of two literal runs (128 + 32 pixels)
       case 10: pk.y = v; pk.w = new Uint32Array(80); pk.n = 0; pk.st = 11; break;
@@ -419,19 +417,11 @@ function onBinary(d) {
   if (scrPk.length > 40) { send('scr', scrPk); scrPk = []; }
   return text;
 }
-let lastRx = 0;
 function onData(d) {
-  lastRx = Date.now();
   if (updRx) { updRx(d); return; }
-  if (scrFast) { const t = onBinary(d); if (!t) return; d = Buffer.from(t, 'latin1'); }
-  rx += d.toString('latin1');
-  if (scrOn && !scrFast && rx.includes('#SCR ')) {
-    scrFast = true; pk.st = 0;
-    port.update({ baudRate: 2000000 }, e => {
-      log(e ? `serial: ${e.message}\n` : 'screen stream at 2 Mbaud\n');
-      if (!e && port && port.isOpen) port.write('.');      // the firmware starts sending once a byte arrives at the new rate
-    });
-  }
+  const textChunk = screenLink ? screenLink.feed(d) : d.toString('latin1');
+  if (!textChunk) return;
+  rx = (rx + textChunk).slice(-65536);
   if (dumpWait) {
     if (rx.includes('OSD-END')) { const r = rx; rx = ''; dumpWait(r); dumpWait = null; }
     return;
@@ -445,7 +435,7 @@ function onData(d) {
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 async function key(k, down) {
-  if (busy || updRx) return false;             // never inject button bytes into a binary update or settings command
+  if (busy || updRx || cfgActive || (screenLink?.active && !screenLink.ready)) return false;
   if (!(await connect())) return false;
   if (down === undefined) { port.write(k.toUpperCase()); await sleep(100); port.write(k.toLowerCase()); }
   else port.write(down ? k.toUpperCase() : k.toLowerCase());
@@ -483,7 +473,12 @@ ipcMain.handle('choose-checkout', async () => {
   return { root };
 });
 ipcMain.handle('install', (_, items, slowJtag) => { install(items, slowJtag); return true; });
-ipcMain.handle('screen', async (_, on) => { if (on && !(await connect())) return false; if (port) screen(on); return true; });
+ipcMain.handle('screen', async (_, on, fast) => {
+  if (!on) { await screenLink?.stop(); return true; }
+  if (busy || updRx || cfgActive || !(await connect()) || busy || cfgActive) return false;
+  screenLink.start(process.platform === 'darwin' && fast !== true);
+  return true;
+});
 ipcMain.handle('install-build', (_, which, slowJtag) => {
   const BUILD = buildFiles();
   const items = which === 'all' ? [{ kind: 'bitstream', file: BUILD.bitstream }, { kind: 'firmware', file: BUILD.firmware }]
