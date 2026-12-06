@@ -85,13 +85,16 @@ The same four pins can instead drive a reader for original Game Boy / GBC cartri
 
 | Pin | Signal |
 |---|---|
-| 76 | audio + (1-bit sigma-delta at 33.75 MHz) |
-| 75 | audio − (the inverted signal) |
+| 76 | 3.3 V logic audio, PWM at 65.9 kHz or sigma-delta at 33.75 MHz |
+| 75 | Inverted logic audio for a passive piezo element |
 
-- **Piezo buzzer:** connect it between pins 76 and 75; the push-pull drive doubles the swing.
-- **Small speaker (8 Ω):** do not connect it directly. Use a transistor or a small class-D amplifier on pin 76, ideally after an RC low-pass (for example 1 kΩ + 10 nF).
+- **Passive piezo element:** connect it between pins 76 and 75.
+- **4 Ω or 8 Ω speaker:** use an amplifier. Connecting the speaker directly to the GPIO can cause crackling and overload the FPGA pins.
+- **PAM8302 breakout with AC-coupled inputs:** connect pin 76 through a 1 kΩ resistor to A+. Connect a 10 nF capacitor from A+ to GND. Connect A− and amplifier GND to Tang GND. Power the amplifier from 5 V and connect the speaker across its two output terminals. Leave pin 75 free. The carrier board uses this same filter.
 
-The output is the mono mix after the Volume setting, with the DC level removed and Speaker Boost applied (x4 by default), muted in the menu, and held low when Speaker is off.
+For the filtered amplifier input, set **Audio → Speaker Signal** to **Sigma-delta**. Start at **Speaker Boost x1**, adjust the amplifier's volume, and try **x2** if needed. Higher boost can clip loud passages. The GPIO output carries the mono game audio mix after the **Volume** setting and is held low when **Speaker** is off.
+
+The Tang Nano 20K's on-board **SPEAKER** connector is wired to its separate MAX98357A I²S amplifier. The standard Open Pocket GBC bitstreams use GPIO 76 and 75 for speaker audio. See the [Sipeed schematic](https://dl.sipeed.com/fileList/TANG/Nano_20K/2_Schematic/Tang_Nano_20K_3921_Schematics.pdf#page=4).
 
 ### Link port (cable to an original Game Boy / GBC)
 

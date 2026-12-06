@@ -106,7 +106,7 @@ Buttons go from each pin to GND; the internal pull-ups are enabled. The LCD runs
 | A | 29 | | LCD CS | 53 |
 | B | 30 | | LCD BL | 52 |
 | Select | 31 | | DualShock 2 | 17–20 (Sipeed adapter) |
-| Start | 77 | | Speaker + / − | 76 / 75 |
+| Start | 77 | | Passive piezo / amplifier input | [76 / 75 audio wiring](docs/hardware.md#buzzer--speaker) |
 | Cartridge CS / CLK | 51 / 48 | | Cartridge DI / DO | 55 / 49 |
 | microSD | on-board slot | | HDMI | on board |
 
