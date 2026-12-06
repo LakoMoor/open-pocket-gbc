@@ -29,9 +29,19 @@ let ROOT = [process.env.OPGBC_ROOT, savedRoot, path.resolve(__dirname, '..', '..
 function buildFiles() {
   return {
     bitstream: path.join(ROOT, 'build', 'gbc_top', 'gbc_top.fs'),
+    bitstreamMinimal: path.join(ROOT, 'build', 'minimal-states', 'gbc_top.fs'),
     firmware: path.join(ROOT, 'fw', 'build', 'fw.bin'),
     games: path.join(ROOT, 'build', 'games.bin'),
   };
+}
+
+function ghdlPath() {
+  const standalone = path.join(ROOT, 'build', 'toolchain', 'ghdl-official');
+  const installed = fs.existsSync(standalone) ? fs.readdirSync(standalone).sort().reverse()
+    .map(dir => path.join(standalone, dir, 'bin', 'ghdl')) : [];
+  return ['/opt/homebrew/bin/ghdl', '/usr/local/bin/ghdl', ...installed].find(file => {
+    try { fs.accessSync(file, fs.constants.X_OK); return true; } catch { return false; }
+  });
 }
 
 function toolchainPath() {
@@ -479,10 +489,11 @@ ipcMain.handle('screen', async (_, on, fast) => {
   screenLink.start(process.platform === 'darwin' && fast === false);
   return true;
 });
-ipcMain.handle('install-build', (_, which, slowJtag) => {
+ipcMain.handle('install-build', (_, which, slowJtag, profile) => {
   const BUILD = buildFiles();
-  const items = which === 'all' ? [{ kind: 'bitstream', file: BUILD.bitstream }, { kind: 'firmware', file: BUILD.firmware }]
-    : which === 'sram' ? [{ kind: 'sram', file: BUILD.bitstream }] : [{ kind: which, file: BUILD[which] }];
+  const bitstream = profile === 'minimal-states' ? BUILD.bitstreamMinimal : BUILD.bitstream;
+  const items = which === 'all' ? [{ kind: 'bitstream', file: bitstream }, { kind: 'firmware', file: BUILD.firmware }]
+    : which === 'sram' || which === 'bitstream' ? [{ kind: which, file: bitstream }] : [{ kind: which, file: BUILD[which] }];
   install(items, slowJtag);
   return true;
 });
@@ -588,11 +599,11 @@ function simSd(rebuild) {
 ipcMain.handle('ide-files', () => listSources());
 ipcMain.handle('ide-read', (_, p) => insideSources(p) ? fs.readFileSync(p, 'utf8') : null);
 ipcMain.handle('ide-write', (_, p, text) => { if (!insideSources(p)) return false; fs.writeFileSync(p, text.replace(/\r\n/g, '\n')); return true; });
-function buildCheckout(script, args = []) {
+function buildCheckout(script, args = [], overrides = {}) {
   return new Promise(resolve => {
     if (buildProc) { send('build-log', 'A build is already running.\n'); return resolve(-1); }
     if (!isCheckout(ROOT)) { send('build-log', 'Select a checkout in Install → This checkout.\n'); return resolve(-1); }
-    const p = spawn(BASH, [path.join(ROOT, script), ...args], { cwd: ROOT, windowsHide: true, env: toolEnv() });
+    const p = spawn(BASH, [path.join(ROOT, script), ...args], { cwd: ROOT, windowsHide: true, env: { ...toolEnv(), ...overrides } });
     buildProc = p;
     const fwd = d => send('build-log', d.toString());
     p.stdout.on('data', fwd);
@@ -602,7 +613,19 @@ function buildCheckout(script, args = []) {
   });
 }
 ipcMain.handle('ide-build', () => buildCheckout('fw/build.sh'));
-ipcMain.handle('fpga-build', () => buildCheckout('build.sh', ['gbc_top']));
+ipcMain.handle('fpga-build', (_, profile) => {
+  const minimal = profile === 'minimal-states';
+  const env = {
+    DEFS: minimal ? '-D MINIMAL -D INPUT_MOVIES -D SAVESTATES' : '',
+    OUT_DIR: minimal ? 'build/minimal-states' : 'build/gbc_top',
+    REUSE_SYNTH: '0',
+  };
+  if (minimal && process.platform === 'darwin' && !process.env.GHDL) {
+    const standalone = ghdlPath();
+    if (standalone) env.GHDL = standalone;
+  }
+  return buildCheckout('build.sh', ['gbc_top'], env);
+});
 ipcMain.handle('sim-load', (_, opts) => ({ flash: simFlash(opts && opts.freshFw), sd: simSd(opts && opts.rebuildSd) }));
 ipcMain.handle('sim-save', (_, flash, sd) => {
   fs.mkdirSync(SIMDIR, { recursive: true });

@@ -31,6 +31,12 @@
         <button data-src="build">This checkout</button>
         <button data-src="file">Files…</button>
       </div>
+      <label class="hint" id="build-profile-label" hidden>FPGA profile
+        <select id="build-profile">
+          <option value="full">Full · HDMI 480p</option>
+          <option value="minimal-states">Minimal · input movies and rewind</option>
+        </select>
+      </label>
       <div class="list" id="ilist"></div>
       <label class="hint"><input type="checkbox" id="slow-jtag"> Use 1 MHz JTAG for an unstable USB connection</label>
       <div class="progress" id="prog">

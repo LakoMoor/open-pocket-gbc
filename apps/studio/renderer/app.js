@@ -31,8 +31,10 @@ $('.badge').onclick = () => S.connect().then(status);
 
 // ---------------------------------------------------------------- install
 const slowJtag = $('#slow-jtag');
+const buildProfile = $('#build-profile');
 slowJtag.checked = localStorage.getItem('slow-jtag') === '1';
 slowJtag.onchange = () => localStorage.setItem('slow-jtag', slowJtag.checked ? '1' : '0');
+buildProfile.onchange = renderInstall;
 
 function item(label, value, onclick, primary, disabled) {
   const b = document.createElement('button');
@@ -46,6 +48,8 @@ function item(label, value, onclick, primary, disabled) {
 }
 function renderInstall() {
   const l = $('#ilist');
+  $('#build-profile-label').hidden = src !== 'build';
+  buildProfile.disabled = fpgaBuilding;
   l.innerHTML = '';
   if (src === 'release') {
     const r = release;
@@ -66,13 +70,16 @@ function renderInstall() {
       await status();
       if (result.root) location.reload();
     }, false, fpgaBuilding));
-    l.append(item('Build FPGA bitstream', fpgaBuilding ? 'Building…' : 'Full · 480p', buildFpga, false, !st.checkout || fpgaBuilding));
+    const profile = buildProfile.value;
+    l.append(item('Build FPGA bitstream', fpgaBuilding ? 'Building…' : '', buildFpga, false, !st.checkout || fpgaBuilding));
     const b = st.build, v = k => b[k] ? `${kb(b[k].size)} · ${ago(b[k].mtime)}` : 'not built';
-    l.append(item('Update everything', 'bitstream + firmware', () => start(slow => S.installBuild('all', slow)), true, fpgaBuilding || !b.bitstream || !b.firmware));
+    const bitstream = profile === 'minimal-states' ? 'bitstreamMinimal' : 'bitstream';
+    const installSelected = kind => () => start(slow => S.installBuild(kind, slow, profile));
+    l.append(item('Update everything', 'bitstream + firmware', installSelected('all'), true, fpgaBuilding || !b[bitstream] || !b.firmware));
     l.append(item('Firmware', v('firmware'), () => start(slow => S.installBuild('firmware', slow)), false, !b.firmware));
-    l.append(item('FPGA bitstream', v('bitstream'), () => start(slow => S.installBuild('bitstream', slow)), false, fpgaBuilding || !b.bitstream));
+    l.append(item('FPGA bitstream', v(bitstream), installSelected('bitstream'), false, fpgaBuilding || !b[bitstream]));
     l.append(item('Game image', v('games'), () => start(slow => S.installBuild('games', slow)), false, !b.games));
-    l.append(item('Try the bitstream until power off', 'SRAM', () => start(slow => S.installBuild('sram', slow)), false, fpgaBuilding || !b.bitstream));
+    l.append(item('Try the bitstream until power off', 'SRAM', installSelected('sram'), false, fpgaBuilding || !b[bitstream]));
   } else {
     for (const [k, label] of [['bitstream', 'FPGA bitstream (.fs or .bin)'], ['firmware', 'Firmware (fw.bin)'], ['games', 'Game image (.bin)']]) {
       l.append(item(label, picked[k] ? picked[k].split(/[\\/]/).pop() : 'choose…', async () => {
@@ -96,7 +103,7 @@ async function buildFpga() {
   m.className = 'msg info';
   m.textContent = 'Building the FPGA bitstream. See the IDE build log for output.';
   try {
-    const code = await S.fpgaBuild();
+    const code = await S.fpgaBuild(buildProfile.value);
     m.className = 'msg ' + (code === 0 ? 'ok' : 'err');
     m.textContent = code === 0 ? 'FPGA bitstream built.' : 'Build failed. See the IDE build log.';
   } finally {
