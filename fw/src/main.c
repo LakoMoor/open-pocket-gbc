@@ -2213,7 +2213,7 @@ static int snapshot_transfer(unsigned unit, int restore) {
     if (result & 1) return STATE_TIMEOUT;
     if (!accepted) return STATE_INVALID;
     if (restore) return result & 2 ? STATE_OK : STATE_INVALID;
-    return header[0] != 0 && header[1] == 0xB0CAu ? STATE_OK : STATE_INVALID;
+    return header[0] != 0 && header[1] == 0xB14Au ? STATE_OK : STATE_INVALID;
 }
 
 static void snapshot_run(int restore) {

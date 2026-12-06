@@ -37,15 +37,16 @@ entity gb_savestates is
       memory_busy             : in     std_logic;
             
       Save_RAMAddr            : buffer std_logic_vector(19 downto 0) := (others => '0');
-      Save_RAMRdEn            : buffer std_logic_vector(4 downto 0) := (others => '0');
-      Save_RAMWrEn            : buffer std_logic_vector(4 downto 0) := (others => '0');
+      Save_RAMRdEn            : buffer std_logic_vector(5 downto 0) := (others => '0');
+      Save_RAMWrEn            : buffer std_logic_vector(5 downto 0) := (others => '0');
       Save_RAMWriteData       : out    std_logic_vector(15 downto 0) := (others => '0');
       Save_RAMReadData_WRAM   : in     std_logic_vector(7 downto 0);
       Save_RAMReadData_VRAM   : in     std_logic_vector(7 downto 0);
       Save_RAMReadData_ORAM   : in     std_logic_vector(7 downto 0);
       Save_RAMReadData_ZRAM   : in     std_logic_vector(7 downto 0);
       Save_RAMReadData_CRAM   : in     std_logic_vector(15 downto 0);
-      
+      Save_RAMReadData_Palette: in     std_logic_vector(7 downto 0);
+
       bus_out_Din             : out    std_logic_vector(63 downto 0) := (others => '0');
       bus_out_Dout            : in     std_logic_vector(63 downto 0);
       bus_out_Adr             : buffer std_logic_vector(25 downto 0) := (others => '0');
@@ -58,13 +59,13 @@ end entity;
 
 architecture arch of gb_savestates is
 
-   constant STATESIZE      : integer := 16#B0CA#;
+   constant STATESIZE      : integer := 16#B14A#; -- Snapshot layout identifier checked by the firmware.
    
    constant SETTLECOUNT    : integer := 100;
    constant HEADERCOUNT    : integer := 2;
    constant INTERNALSCOUNT : integer := 64; -- not all used, room for some more
    
-   constant SAVETYPESCOUNT : integer := 5;
+   constant SAVETYPESCOUNT : integer := 6;
    signal savetype_counter : integer range 0 to SAVETYPESCOUNT;
    signal cart_length   : natural range 0 to 131072;
    signal region_length : natural range 0 to 131072;
@@ -128,6 +129,7 @@ begin
       160 when 2,   -- OAM
       128 when 3,   -- zero page
       cart_length when 4,
+      128 when 5,   -- CGB palettes
       0 when others;
 
    savestate_busy <= '0' when state = IDLE else '1';
@@ -136,14 +138,15 @@ begin
                        Save_RAMReadData_VRAM when savetype_counter = 1 else
                        Save_RAMReadData_ORAM when savetype_counter = 2 else
                        Save_RAMReadData_ZRAM when savetype_counter = 3 else
-                       Save_RAMReadData_CRAM(7 downto 0);
+                       Save_RAMReadData_CRAM(7 downto 0) when savetype_counter = 4 else
+                       Save_RAMReadData_Palette;
 
    Save_RAMReadDataH <= Save_RAMReadData_CRAM(15 downto 8);
 
    memory_is_slow <= '1' when savetype_counter = 4 else '0';
    memory_is_word <= '1' when savetype_counter = 4 else '0';
    memory_ready   <= '1' when memory_is_slow = '0'
-                         or (memory_busy = '0' and Save_RAMRdEn = "00000" and Save_RAMWrEn = "00000")
+                         or (memory_busy = '0' and Save_RAMRdEn = "000000" and Save_RAMWrEn = "000000")
                          else '0';
 
    process (clk)

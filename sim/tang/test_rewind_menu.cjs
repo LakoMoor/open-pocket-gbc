@@ -33,11 +33,11 @@ function checkHistory(type, ramCode, stride, slotCount) {
                     const unit = this.operation >>> 3;
                     const base = 0x640000 + unit * 0x10000;
                     if (this.operation & 4) {
-                        this.loaded = this.dv.getUint32(base+4,true) === 0xb0ca;
+                        this.loaded = this.dv.getUint32(base+4,true) === 0xb14a;
                     } else {
                         assert.equal(this.dv.getUint32(base+4,true),0, 'old destination is invalidated before capture');
                         this.dv.setUint32(base, commands.length, true);
-                        this.dv.setUint32(base+4, 0xb0ca, true);
+                        this.dv.setUint32(base+4, 0xb14a, true);
                     }
                     this.operation = null;
                 }

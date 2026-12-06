@@ -8,6 +8,7 @@ rtl/gb_port/gb_stubs.v
 rtl/gb_port/gb_rams.sv
 rtl/gb/gb.v
 rtl/gb/video.v
+rtl/gb/cgb_palette.sv
 rtl/gb/sprites.v
 rtl/gb/sprites_extra.v
 rtl/gb/sprites_extra_store.v

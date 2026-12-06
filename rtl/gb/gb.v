@@ -143,9 +143,10 @@ wire SaveStateBus_wren, SaveStateBus_rst;
   
 wire [15:0] Savestate_RAMWriteData;
 wire [7:0] Savestate_RAMReadData_WRAM, Savestate_RAMReadData_VRAM, Savestate_RAMReadData_ORAM, Savestate_RAMReadData_ZRAM;
+wire [7:0] Savestate_RAMReadData_Palette;
 wire [19:0] Savestate_RAMAddr;
-wire [4:0] Savestate_RAMRdEn;
-wire [4:0] Savestate_RAMRWrEn;
+wire [5:0] Savestate_RAMRdEn;
+wire [5:0] Savestate_RAMRWrEn;
 
 localparam SAVESTATE_MODULES    = 8;
 wire [63:0] SaveStateBus_wired_or[0:SAVESTATE_MODULES-1];
@@ -813,6 +814,9 @@ video video (
    .Savestate_OAMRAMRWrEn     (Savestate_RAMRWrEn[2]),
    .Savestate_OAMRAMWriteData (Savestate_RAMWriteData[7:0]),
    .Savestate_OAMRAMReadData  (Savestate_RAMReadData_ORAM),
+   .Savestate_PaletteAddr     (Savestate_RAMAddr[6:0]),
+   .Savestate_PaletteWrite    (Savestate_RAMRWrEn[5]),
+   .Savestate_PaletteReadData (Savestate_RAMReadData_Palette),
 	
 	.SaveStateBus_Din  (SaveStateBus_Din ), 
 	.SaveStateBus_Adr  (SaveStateBus_Adr ),
@@ -1194,6 +1198,7 @@ gb_savestates gb_savestates (
    .Save_RAMReadData_ORAM  (Savestate_RAMReadData_ORAM),
    .Save_RAMReadData_ZRAM  (Savestate_RAMReadData_ZRAM),
    .Save_RAMReadData_CRAM  (Savestate_CRAMReadData),
+   .Save_RAMReadData_Palette (Savestate_RAMReadData_Palette),
             
    .bus_out_Din            (SAVE_out_Din),   
    .bus_out_Dout           (SAVE_out_Dout),  

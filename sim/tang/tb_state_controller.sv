@@ -10,7 +10,7 @@ module tb_state_controller;
     wire [9:0] bus_addr;
     wire bus_write, bus_reset;
     wire [19:0] ram_addr;
-    wire [4:0] ram_read, ram_write;
+    wire [5:0] ram_read, ram_write;
     wire [15:0] ram_wdata;
     wire [63:0] state_wdata;
     wire [25:0] state_addr;
@@ -22,8 +22,13 @@ module tb_state_controller;
     reg checking_restore = 0;
     integer slot_word, bank, lane;
     integer register_writes = 0;
-    integer ram_writes [0:4];
+    integer ram_writes [0:5];
     reg [7:0] wram_q, vram_q, oam_q, zram_q;
+    wire [7:0] palette_q, palette_cpu_q;
+    wire [14:0] palette_pixel_q;
+    reg [6:0] palette_addr = 0;
+    reg [7:0] palette_value = 0;
+    reg palette_write = 0;
     wire [15:0] cram_q;
     wire cart_busy, cart_req, cart_we;
     wire [20:0] cart_mem_addr;
@@ -46,7 +51,8 @@ module tb_state_controller;
         .sleep_savestate(sleep), .clock_ena_in(!sleep), .memory_busy(cart_busy),
         .Save_RAMAddr(ram_addr), .Save_RAMRdEn(ram_read), .Save_RAMWrEn(ram_write), .Save_RAMWriteData(ram_wdata),
         .Save_RAMReadData_WRAM(wram_q), .Save_RAMReadData_VRAM(vram_q), .Save_RAMReadData_ORAM(oam_q),
-        .Save_RAMReadData_ZRAM(zram_q), .Save_RAMReadData_CRAM(cram_q), .bus_out_Din(state_wdata),
+        .Save_RAMReadData_ZRAM(zram_q), .Save_RAMReadData_CRAM(cram_q), .Save_RAMReadData_Palette(palette_q),
+        .bus_out_Din(state_wdata),
         .bus_out_Dout(state_rdata), .bus_out_Adr(state_addr), .bus_out_rnw(state_rnw),
         .bus_out_ena(state_req), .bus_out_be(state_be), .bus_out_done(state_done)
     );
@@ -55,6 +61,13 @@ module tb_state_controller;
         .cram_addr(ram_addr), .cram_wdata(ram_wdata), .cram_rdata(cram_q), .cram_busy(cart_busy),
         .mem_req(cart_req), .mem_we(cart_we), .mem_addr(cart_mem_addr), .mem_wdata(cart_mem_wdata),
         .mem_be(cart_mem_be), .mem_ack(cart_ack), .mem_rdata(cart_mem_rdata), .mem_rvalid(cart_rvalid)
+    );
+    cgb_palette palettes (
+        .clk(clk), .clear(bus_reset),
+        .cpu_addr(palette_addr), .cpu_data(palette_value), .cpu_write(palette_write), .cpu_q(palette_cpu_q),
+        .pixel_addr(palette_addr[6:1]), .pixel_q(palette_pixel_q),
+        .snapshot_active(sleep), .snapshot_addr(ram_addr[6:0]),
+        .snapshot_data(ram_wdata[7:0]), .snapshot_write(ram_write[5]), .snapshot_q(palette_q)
     );
 
     always @(posedge clk) begin
@@ -87,7 +100,7 @@ module tb_state_controller;
                 $fatal(1, "Incorrect restored register %d: %h", bus_addr, bus_din);
             register_writes <= register_writes + 1;
         end
-        for (bank = 0; bank < 5; bank = bank + 1) begin
+        for (bank = 0; bank < 6; bank = bank + 1) begin
             if (ram_write[bank] && bank != 4) begin
                 if (!checking_restore || ram_addr !== 20'(ram_writes[bank]))
                     $fatal(1, "Unexpected write to RAM region %d address %h, count %h", bank, ram_addr, ram_writes[bank]);
@@ -107,7 +120,19 @@ module tb_state_controller;
         end
     end
 
+    task fill_palette(input [7:0] mask);
+        for (integer n = 0; n < 128; n = n + 1) begin
+            @(negedge clk);
+            palette_addr = 7'(n);
+            palette_value = data_at(8'haa, 20'(n)) ^ mask;
+            palette_write = 1;
+        end
+        @(negedge clk);
+        palette_write = 0;
+    endtask
+
     task capture;
+        fill_palette(8'h00);
         @(negedge clk);
         save = 1;
         @(negedge clk);
@@ -121,9 +146,10 @@ module tb_state_controller;
     endtask
 
     task restore(input integer expected_cram_bytes);
+        fill_palette(8'hff);
         @(negedge clk);
         register_writes = 0;
-        for (integer n = 0; n < 5; n = n + 1) ram_writes[n] = 0;
+        for (integer n = 0; n < 6; n = n + 1) ram_writes[n] = 0;
         checking_restore = 1;
         load = 1;
         @(negedge clk);
@@ -133,8 +159,18 @@ module tb_state_controller;
         wait (!busy);
         checking_restore = 0;
         if (register_writes != 64 || ram_writes[0] != 32768 || ram_writes[1] != 16384 ||
-            ram_writes[2] != 160 || ram_writes[3] != 128 || ram_writes[4] != expected_cram_bytes)
+            ram_writes[2] != 160 || ram_writes[3] != 128 || ram_writes[4] != expected_cram_bytes || ram_writes[5] != 128)
             $fatal(1, "Incomplete snapshot restore");
+        for (integer n = 0; n < 128; n = n + 1) begin
+            @(negedge clk);
+            palette_addr = 7'(n);
+            #1;
+            if (palette_cpu_q !== data_at(8'haa, 20'(n)))
+                $fatal(1, "Palette byte %0d was not restored", n);
+            if (!palette_addr[0] &&
+                palette_pixel_q !== {7'(data_at(8'haa, 20'(n + 1))), data_at(8'haa, 20'(n))})
+                $fatal(1, "Pixel lookup differs at palette color %0d", n / 2);
+        end
     endtask
 
     initial begin
@@ -166,7 +202,7 @@ module tb_state_controller;
         reset_in = 1;
         @(negedge clk);
         if (busy || sleep || !reset_out || !bus_reset) $fatal(1, "Reset did not abort and clear the pending capture");
-        $display("Snapshot controller restored all registers and RAM, including MBC2 and 64 KiB cartridge RAM");
+        $display("Snapshot controller restored all memory regions, including CGB palettes, MBC2 and 64 KiB cartridge RAM");
         $finish;
     end
     initial #10000000 $fatal(1, "Snapshot controller timed out");

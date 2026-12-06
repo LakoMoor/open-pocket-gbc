@@ -72,14 +72,15 @@ module gb_savestates (
     input             clock_ena_in,
     input             memory_busy,
     output     [19:0] Save_RAMAddr,
-    output      [4:0] Save_RAMRdEn,
-    output      [4:0] Save_RAMWrEn,
+    output      [5:0] Save_RAMRdEn,
+    output      [5:0] Save_RAMWrEn,
     output     [15:0] Save_RAMWriteData,
     input       [7:0] Save_RAMReadData_WRAM,
     input       [7:0] Save_RAMReadData_VRAM,
     input       [7:0] Save_RAMReadData_ORAM,
     input       [7:0] Save_RAMReadData_ZRAM,
     input      [15:0] Save_RAMReadData_CRAM,
+    input       [7:0] Save_RAMReadData_Palette,
     output     [63:0] bus_out_Din,
     input      [63:0] bus_out_Dout,
     output     [25:0] bus_out_Adr,
@@ -102,8 +103,8 @@ module gb_savestates (
     assign saving_savestate  = 1'b0;
     assign sleep_savestate   = 1'b0;
     assign Save_RAMAddr      = 20'd0;
-    assign Save_RAMRdEn      = 5'd0;
-    assign Save_RAMWrEn      = 5'd0;
+    assign Save_RAMRdEn      = 6'd0;
+    assign Save_RAMWrEn      = 6'd0;
     assign Save_RAMWriteData = 16'd0;
     assign bus_out_Din       = 64'd0;
     assign bus_out_Adr       = 26'd0;
