@@ -83,7 +83,7 @@ The experimental `SAVESTATES` build generates the capture controller from the Mi
 
 **CPU:** FemtoRV32 Quark changed to RV32E, with the 16 registers in one block RAM (rs1 is read in an extra state, rs2 straight from the RAM output). About 550 LUTs. It runs at clk_sys from SDRAM through `memsys`.
 
-**Boot:** a 19-word boot ROM (`fw/boot/boot.S`, compiled into `rtl/sys/bootrom.vh`) reads the length word at flash 0x100000, copies the firmware to SDRAM 0x780000 and jumps there.
+**Boot:** the boot ROM (`fw/boot/boot.S`, compiled into `rtl/sys/bootrom.vh`) wakes the SPI flash, validates the firmware length at flash 0x100000, copies the firmware to SDRAM 0x780000 and jumps there.
 
 | Address | Content |
 |---|---|
