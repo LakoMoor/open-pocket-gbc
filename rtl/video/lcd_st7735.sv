@@ -98,13 +98,11 @@ end
 
 // 2-tap blend per channel: w 0 = (3a+b)/4, 1 = (a+b)/2, 2 = (a+3b)/4
 function automatic [5:0] mix(input [5:0] a, input [5:0] b, input [1:0] w);
-    reg [7:0] s;
-    case (w)
-        2'd0:    s = {a, 1'b0} + a + b;
-        2'd1:    s = {a, 1'b0} + {b, 1'b0};
-        default: s = a + {b, 1'b0} + b;
-    endcase
-    mix = s[7:2];
+    reg [6:0] sum, weighted;
+    sum = {1'b0, a} + {1'b0, b};
+    // The low bit of sum cannot cross either rounding boundary.
+    weighted = {1'b0, sum[6:1]} + {1'b0, (w == 0 ? a : b)};
+    mix = w == 1 ? sum[6:1] : weighted[6:1];
 endfunction
 function automatic [17:0] mix3(input [17:0] a, input [17:0] b, input [1:0] w);
     mix3 = {mix(a[17:12], b[17:12], w), mix(a[11:6], b[11:6], w), mix(a[5:0], b[5:0], w)};
