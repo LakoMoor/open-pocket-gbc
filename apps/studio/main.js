@@ -616,7 +616,7 @@ ipcMain.handle('ide-build', () => buildCheckout('fw/build.sh'));
 ipcMain.handle('fpga-build', (_, profile) => {
   const minimal = profile === 'minimal-states';
   const env = {
-    DEFS: minimal ? '-D MINIMAL -D INPUT_MOVIES -D SAVESTATES' : '',
+    DEFS: minimal ? '-D MINIMAL -D INPUT_MOVIES -D SAVESTATES' : '-D INPUT_MOVIES',
     OUT_DIR: minimal ? 'build/minimal-states' : 'build/gbc_top',
     REUSE_SYNTH: '0',
   };
