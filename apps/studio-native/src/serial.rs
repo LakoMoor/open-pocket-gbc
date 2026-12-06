@@ -1,6 +1,8 @@
 use crate::{
+    audio::Playback,
     protocol::{Packet, Parser},
     screen::{Pictures, Screen},
+    settings::{self, OptionRow, Selection},
 };
 use serialport::{SerialPort, SerialPortInfo, SerialPortType};
 use std::{
@@ -8,6 +10,7 @@ use std::{
     io::{self, ErrorKind},
     sync::{
         Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
         mpsc::{self, Receiver, Sender, TryRecvError},
     },
     thread,
@@ -24,6 +27,7 @@ pub enum Status {
     Disconnected,
     Connected,
     Starting(bool),
+    Configuring,
     Live {
         baud: u32,
         frames: u64,
@@ -39,6 +43,7 @@ pub struct Update {
     pub pictures: Option<Arc<Pictures>>,
     pub revision: u64,
     pub log: VecDeque<String>,
+    pub settings: Option<Result<Arc<[OptionRow]>, String>>,
 }
 
 type Shared = Arc<Mutex<Update>>;
@@ -46,6 +51,7 @@ type Shared = Arc<Mutex<Update>>;
 pub enum Command {
     Screen(bool),
     StopScreen,
+    Settings(Option<Selection>),
     Input(u8),
     Disconnect,
 }
@@ -53,6 +59,7 @@ pub enum Command {
 pub struct Connection {
     pub commands: Sender<Command>,
     pub update: Shared,
+    pub sound: Arc<AtomicBool>,
 }
 
 pub fn ports() -> serialport::Result<Vec<SerialPortInfo>> {
@@ -82,10 +89,12 @@ impl Connection {
         let (commands, requests) = mpsc::channel();
         let update = Shared::default();
         let shared = update.clone();
+        let sound = Arc::new(AtomicBool::new(false));
+        let playback_enabled = sound.clone();
         thread::Builder::new()
             .name("studio-uart".into())
             .spawn(move || {
-                let result = run(&path, &requests, &shared);
+                let result = run(&path, &requests, &shared, &playback_enabled);
                 status(
                     &shared,
                     match result {
@@ -94,7 +103,11 @@ impl Connection {
                     },
                 );
             })?;
-        Ok(Self { commands, update })
+        Ok(Self {
+            commands,
+            update,
+            sound,
+        })
     }
 }
 
@@ -150,7 +163,12 @@ fn read(port: &mut dyn SerialPort, buffer: &mut [u8]) -> io::Result<usize> {
     }
 }
 
-fn run(path: &str, requests: &Receiver<Command>, shared: &Shared) -> io::Result<()> {
+fn run(
+    path: &str,
+    requests: &Receiver<Command>,
+    shared: &Shared,
+    sound: &AtomicBool,
+) -> io::Result<()> {
     let mut port = serialport::new(path, NORMAL)
         .timeout(Duration::from_millis(35))
         .open()?;
@@ -163,13 +181,26 @@ fn run(path: &str, requests: &Receiver<Command>, shared: &Shared) -> io::Result<
     loop {
         match requests.try_recv() {
             Ok(Command::Screen(slow)) => {
-                let signal = session(port.as_mut(), requests, shared, slow)?;
+                let signal = session(port.as_mut(), requests, shared, slow, sound)?;
                 if signal == Signal::Disconnect {
                     return Ok(());
                 }
                 parser = Parser::default();
                 status(shared, Status::Connected);
                 probe = Some((Instant::now() + Duration::from_millis(100), 0));
+                lease = Instant::now();
+            }
+            Ok(Command::Settings(selection)) => {
+                status(shared, Status::Configuring);
+                let result = settings::exchange(port.as_mut(), selection)
+                    .map(Arc::from)
+                    .map_err(|error| error.to_string());
+                if let Ok(mut update) = shared.lock() {
+                    update.status = Status::Connected;
+                    update.settings = Some(result);
+                    update.revision += 1;
+                }
+                parser = Parser::default();
                 lease = Instant::now();
             }
             Ok(Command::Input(key)) => port.write_all(&[key])?,
@@ -206,13 +237,14 @@ fn session(
     requests: &Receiver<Command>,
     shared: &Shared,
     slow: bool,
+    sound: &AtomicBool,
 ) -> io::Result<Signal> {
     for mode in [false, true].into_iter().filter(|mode| !slow || *mode) {
         if let Ok(mut update) = shared.lock() {
             update.pictures = None;
         }
         status(shared, Status::Starting(mode));
-        let result = stream(port, requests, shared, mode);
+        let result = stream(port, requests, shared, mode, sound);
         status(shared, Status::Stopping);
         let interrupted = matches!(result, Ok(Signal::Stop | Signal::Disconnect));
         // A failed rate switch can leave the host and firmware at different speeds.
@@ -250,6 +282,7 @@ fn stream(
     requests: &Receiver<Command>,
     shared: &Shared,
     slow: bool,
+    sound: &AtomicBool,
 ) -> io::Result<Signal> {
     let mut buffer = [0; 16_384];
     let mut parser = Parser::default();
@@ -262,6 +295,8 @@ fn stream(
     let mut rate_start = last_frame;
     let mut rate_frames = 0;
     let mut fps = 0.0;
+    let mut playback = None;
+    let mut audio_failed = false;
     loop {
         let now = Instant::now();
         let ready = screen.frames > 0;
@@ -292,6 +327,11 @@ fn stream(
             attempts += 1;
         }
         let count = read(port, &mut buffer)?;
+        let sound_enabled = sound.load(Ordering::Relaxed);
+        if !sound_enabled {
+            playback = None;
+            audio_failed = false;
+        }
         let mut reply = None;
         let previous = screen.frames;
         parser.feed(&buffer[..count], |packet| match packet {
@@ -307,6 +347,20 @@ fn stream(
                     });
                 }
                 log(shared, bytes);
+            }
+            Packet::Data(b'A', data) if sound_enabled && !data.is_empty() => {
+                if playback.is_none() && !audio_failed {
+                    match Playback::open() {
+                        Ok(player) => playback = Some(player),
+                        Err(error) => {
+                            log(shared, format!("Audio output: {error}").as_bytes());
+                            audio_failed = true;
+                        }
+                    }
+                }
+                if let Some(player) = &mut playback {
+                    player.push(data);
+                }
             }
             packet => screen.accept(packet),
         });

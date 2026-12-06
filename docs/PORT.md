@@ -6,9 +6,12 @@ The desktop port lives in [apps/studio-native](../apps/studio-native). It uses R
 | --- | --- | --- |
 | USB keyboard, serial log, and live HDMI and LCD | `serial.rs`, `protocol.rs`, `screen.rs`, Remote page | Synthetic framing cases and physical Tang Nano on Apple Silicon |
 | Live PNG screenshots | `screen.rs`, Remote page | Decoded physical capture and verified HDMI PNG output. Save dialog still needs an end-to-end check. |
-| Build local firmware and Full/Minimal FPGA profiles | `tools.rs`, Build and flash page | Firmware build passed from the native entry point on macOS. FPGA build and timing verification are in progress. |
+| Build local firmware and Full/Minimal FPGA profiles | `tools.rs`, Build and flash page | Firmware and Full builds passed from the native entry point on macOS. Full post-route timing passed at 145.94 MHz for the pixel clock and 51.87 MHz for the system clock. |
 | Load local bitstream into SRAM | `tools.rs`, Build and flash page | Native loader wrote Full to SRAM. The board booted its installed firmware 1.9.1 and returned FPGA ID `4f470375`. |
-| Live audio and video recording, persistent installs, release and SD workflows, USB settings, source editor and simulators | Work remaining | Electron remains shipped while these workflows are ported. |
+| USB settings | `settings.rs`, Settings page | Read 30 options across all five pages on firmware 1.9.1 via the native UART client. Writing settings still needs an end-to-end check. |
+| Persistent JTAG and UART installs, release and SD workflows | `install.rs`, `update.rs`, Build and flash page | Permanent programming is available behind a native confirmation dialog. Physical verification in this port used SRAM. |
+| Live audio | `audio.rs`, Remote page | Requires audio playback and latency verification on hardware. |
+| Video recording, source editor and simulators | Work remaining | Electron remains shipped while these workflows are ported. |
 
 ## UART reference
 

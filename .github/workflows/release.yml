@@ -2,7 +2,7 @@ name: Build and publish release
 on:
   push:
     branches: [main]
-    paths: ['fw/**', 'rtl/**', 'apps/**', 'docs/web/**', 'tools/ci_release.py', 'tools/release_worker.py', '.github/workflows/release.yml']
+    paths: ['fw/**', 'rtl/**', 'apps/**', 'docs/web/**', 'build.sh', 'tools/gen_vhdl.sh', 'tools/ci_release.py', 'tools/release_worker.py', '.github/workflows/release.yml']
   workflow_dispatch:
     inputs:
       version:
@@ -12,7 +12,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: full-release
+  group: full-release-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   source:

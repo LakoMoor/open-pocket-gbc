@@ -1,3 +1,4 @@
+use crate::install::{Images, Target};
 use std::{
     env, fs,
     io::{self, BufRead, BufReader},
@@ -22,7 +23,7 @@ impl Profile {
     fn defines(self) -> &'static str {
         match self {
             Self::Full => "-D INPUT_MOVIES",
-            Self::Minimal => "-D MINIMAL -D INPUT_MOVIES -D SAVESTATES",
+            Self::Minimal => "-D MINIMAL -D SAVESTATES -D INPUT_MOVIES",
         }
     }
 }
@@ -31,6 +32,9 @@ pub enum Job {
     BuildFirmware,
     BuildBitstream(Profile),
     LoadSram(PathBuf),
+    WriteFlash(Target, PathBuf),
+    UpdateBoard(Profile, bool),
+    PrepareCard(PathBuf, Profile, bool),
 }
 
 pub fn checkout(path: &Path) -> bool {
@@ -79,7 +83,7 @@ pub fn save_checkout(root: &Path) -> io::Result<()> {
     fs::write(file, root.as_os_str().as_encoded_bytes())
 }
 
-fn tool_paths(root: Option<&Path>) -> io::Result<std::ffi::OsString> {
+pub fn tool_paths(root: Option<&Path>) -> io::Result<std::ffi::OsString> {
     let suite = env::var_os("TOOLS").map(PathBuf::from).or_else(|| {
         [
             root.map(|root| root.join("build/toolchain/oss-cad-suite")),
@@ -143,7 +147,14 @@ fn build(root: Option<&Path>, script: &str) -> io::Result<Command> {
 }
 
 impl Job {
-    fn command(&self, root: Option<&Path>) -> io::Result<Command> {
+    pub fn uses_board(&self) -> bool {
+        matches!(
+            self,
+            Self::LoadSram(_) | Self::WriteFlash(..) | Self::UpdateBoard(..)
+        )
+    }
+
+    pub fn run(&self, root: Option<&Path>, mut log: impl FnMut(&str)) -> io::Result<()> {
         let mut command = match self {
             Self::BuildFirmware => build(root, "fw/build.sh")?,
             Self::BuildBitstream(profile) => {
@@ -179,54 +190,78 @@ impl Job {
                     .arg(path.canonicalize()?);
                 command
             }
+            Self::WriteFlash(target, path) => return target.flash(path, root, &mut log),
+            Self::UpdateBoard(profile, latest) => {
+                return images(root, *profile, *latest, &mut log)?.flash(root, &mut log);
+            }
+            Self::PrepareCard(destination, profile, latest) => {
+                images(root, *profile, *latest, &mut log)?.write_card(destination)?;
+                log("On the board, open System → System Update.");
+                return Ok(());
+            }
         };
         command.env("PATH", tool_paths(root)?);
-        Ok(command)
+        run_command(command, &mut log)
     }
+}
 
-    pub fn run(&self, root: Option<&Path>, mut log: impl FnMut(&str)) -> io::Result<()> {
-        let mut command = self.command(root)?;
-        let (reader, writer) = io::pipe()?;
-        command
-            .stdin(Stdio::null())
-            .stdout(writer.try_clone()?)
-            .stderr(writer);
-        let mut child = command.spawn().map_err(|error| {
-            io::Error::new(
-                error.kind(),
-                format!(
-                    "Could not start {}: {error}",
-                    command.get_program().to_string_lossy()
-                ),
-            )
-        })?;
-        drop(command);
-        let mut reader = BufReader::new(reader);
-        let mut bytes = Vec::new();
-        let mut read_result = Ok(());
-        loop {
-            bytes.clear();
-            match reader.read_until(b'\n', &mut bytes) {
-                Ok(0) => break,
-                Ok(_) => {
-                    for line in String::from_utf8_lossy(&bytes).split(['\n', '\r']) {
-                        if !line.is_empty() {
-                            log(line);
-                        }
+fn images(
+    root: Option<&Path>,
+    profile: Profile,
+    latest: bool,
+    log: &mut impl FnMut(&str),
+) -> io::Result<Images> {
+    if latest {
+        Images::from_release(profile, log)
+    } else {
+        Images::from_checkout(
+            root.ok_or_else(|| io::Error::other("Select a checkout first"))?,
+            profile,
+        )
+    }
+}
+
+pub fn run_command(mut command: Command, log: &mut impl FnMut(&str)) -> io::Result<()> {
+    let (reader, writer) = io::pipe()?;
+    command
+        .stdin(Stdio::null())
+        .stdout(writer.try_clone()?)
+        .stderr(writer);
+    let mut child = command.spawn().map_err(|error| {
+        io::Error::new(
+            error.kind(),
+            format!(
+                "Could not start {}: {error}",
+                command.get_program().to_string_lossy()
+            ),
+        )
+    })?;
+    drop(command);
+    let mut reader = BufReader::new(reader);
+    let mut bytes = Vec::new();
+    let mut read_result = Ok(());
+    loop {
+        bytes.clear();
+        match reader.read_until(b'\n', &mut bytes) {
+            Ok(0) => break,
+            Ok(_) => {
+                for line in String::from_utf8_lossy(&bytes).split(['\n', '\r']) {
+                    if !line.is_empty() {
+                        log(line);
                     }
                 }
-                Err(error) => {
-                    read_result = Err(error);
-                    break;
-                }
+            }
+            Err(error) => {
+                read_result = Err(error);
+                break;
             }
         }
-        let status = child.wait()?;
-        read_result?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(io::Error::other(format!("Command exited with {status}")))
-        }
+    }
+    let status = child.wait()?;
+    read_result?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other(format!("Command exited with {status}")))
     }
 }

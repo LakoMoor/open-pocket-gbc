@@ -39,7 +39,8 @@ if [ "${REUSE_SYNTH:-0}" = 1 ]; then
   echo "== reusing $OUT/synth.json"
 else
   echo "== yosys ($TOP)"
-  SL="--compat vcs --allow-use-before-declare --relax-enum-conversions --allow-merging-ansi-ports --allow-dup-initial-drivers --ignore-assertions"
+  # Keep Slang deterministic when mapping memories from the save-state profile.
+  SL="--threads 1 --compat vcs --allow-use-before-declare --relax-enum-conversions --allow-merging-ansi-ports --allow-dup-initial-drivers --ignore-assertions"
   GHDL_NETLISTS=""
   LUT_MAP=""
   wide_luts=1

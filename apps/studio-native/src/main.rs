@@ -1,13 +1,18 @@
+mod audio;
+mod install;
 mod protocol;
 mod screen;
 mod serial;
+mod settings;
 mod tools;
+mod update;
 
 use gpui::{
-    App, Bounds, Context, FocusHandle, PathPromptOptions, Render, RenderImage, Subscription,
-    Window, WindowBounds, WindowOptions, div, img, prelude::*, px, rgb, size,
+    App, Bounds, Context, FocusHandle, PathPromptOptions, PromptLevel, Render, RenderImage,
+    Subscription, Window, WindowBounds, WindowOptions, div, img, prelude::*, px, rgb, size,
 };
 use image::RgbaImage;
+use install::Target;
 use screen::{Pictures, Screen};
 use serial::{Command, Connection, Status};
 use std::{
@@ -17,10 +22,19 @@ use std::{
     io::{self, Read, Write},
     path::{Path, PathBuf},
     sync::Arc,
+    sync::atomic::Ordering,
     sync::mpsc::{self, Receiver},
     time::{Duration, Instant},
 };
 use tools::{Job, Profile};
+
+#[derive(Clone, Copy)]
+enum FileAction {
+    Checkout,
+    Sram,
+    Flash(Target),
+    Card,
+}
 
 enum JobEvent {
     Log(String),
@@ -31,6 +45,7 @@ enum JobEvent {
 enum Page {
     Remote,
     Build,
+    Settings,
 }
 
 struct Studio {
@@ -49,6 +64,11 @@ struct Studio {
     checkout: Option<PathBuf>,
     job: Option<Receiver<JobEvent>>,
     job_log: Vec<String>,
+    settings: Option<Result<Arc<[settings::OptionRow]>, String>>,
+    settings_page: usize,
+    sound: bool,
+    install_profile: Profile,
+    latest_release: bool,
 }
 
 impl Studio {
@@ -88,6 +108,11 @@ impl Studio {
             checkout: tools::find_checkout(),
             job: None,
             job_log: Vec::new(),
+            settings: None,
+            settings_page: 0,
+            sound: false,
+            install_profile: Profile::Full,
+            latest_release: true,
         };
         if live && studio.connect() {
             studio.send(Command::Screen(false));
@@ -101,10 +126,12 @@ impl Studio {
             .and_then(|path| Connection::open(path.clone()).map(|connection| (path, connection)))
         {
             Ok((path, connection)) => {
+                connection.sound.store(self.sound, Ordering::Relaxed);
                 self.port = Some(path);
                 self.connection = Some(connection);
                 self.revision = 0;
                 self.log.clear();
+                self.settings = None;
                 self.notice.clear();
                 self.status = Status::Connected;
                 true
@@ -120,6 +147,14 @@ impl Studio {
         if let Some(connection) = &self.connection {
             let _ = connection.commands.send(command);
         }
+    }
+
+    fn toggle_sound(&mut self, cx: &mut Context<Self>) {
+        self.sound = !self.sound;
+        if let Some(connection) = &self.connection {
+            connection.sound.store(self.sound, Ordering::Relaxed);
+        }
+        cx.notify();
     }
 
     fn disconnect(&mut self, cx: &mut Context<Self>) {
@@ -144,6 +179,7 @@ impl Studio {
         let log = update.log.iter().rev().take(6).cloned().collect::<Vec<_>>();
         self.log = log.iter().rev().cloned().collect::<Vec<_>>().join("\n");
         let pictures = update.pictures.clone();
+        self.settings = update.settings.clone();
         drop(update);
 
         let same = match (&self.pictures, &pictures) {
@@ -201,8 +237,8 @@ impl Studio {
         if self.job.is_some() {
             return;
         }
-        if matches!(job, Job::LoadSram(_)) && self.connection.is_some() {
-            self.job_log = vec!["Disconnect UART before loading a bitstream.".into()];
+        if job.uses_board() && self.connection.is_some() {
+            self.job_log = vec!["Disconnect UART in Remote before programming the board.".into()];
             cx.notify();
             return;
         }
@@ -223,16 +259,34 @@ impl Studio {
         cx.notify();
     }
 
-    fn pick_path(&mut self, source: bool, cx: &mut Context<Self>) {
+    fn confirm_flash(&self, job: Job, target: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let prompt = window.prompt(
+            PromptLevel::Warning,
+            "Write to the board’s SPI flash?",
+            Some(target),
+            &["Cancel", "Write and verify"],
+            cx,
+        );
+        cx.spawn(async move |entity, cx| {
+            if prompt.await == Ok(1) {
+                let _ = entity.update(cx, |studio, cx| studio.run_job(job, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn pick_path(&mut self, action: FileAction, cx: &mut Context<Self>) {
+        let directories = matches!(action, FileAction::Checkout | FileAction::Card);
         let picked = cx.prompt_for_paths(PathPromptOptions {
-            files: !source,
-            directories: source,
+            files: !directories,
+            directories,
             multiple: false,
             prompt: Some(
-                if source {
-                    "Select checkout"
-                } else {
-                    "Load into SRAM"
+                match action {
+                    FileAction::Checkout => "Select checkout",
+                    FileAction::Sram => "Load into SRAM",
+                    FileAction::Flash(target) => target.label(),
+                    FileAction::Card => "Select SD card root",
                 }
                 .into(),
             ),
@@ -244,9 +298,9 @@ impl Studio {
                 Ok(Err(error)) => Err(error.to_string()),
                 Err(error) => Err(error.to_string()),
             };
-            let _ = entity.update(cx, |studio, cx| {
-                match result {
-                    Ok(Some(path)) if source && tools::checkout(&path) => {
+            let _ = entity.update_in(cx, |studio, window, cx| {
+                match (action, result) {
+                    (FileAction::Checkout, Ok(Some(path))) if tools::checkout(&path) => {
                         studio.checkout = Some(path.clone());
                         studio.job_log = tools::save_checkout(&path)
                             .err()
@@ -254,18 +308,133 @@ impl Studio {
                             .into_iter()
                             .collect();
                     }
-                    Ok(Some(_)) if source => {
+                    (FileAction::Checkout, Ok(Some(_))) => {
                         studio.job_log =
-                            vec!["Select the root of an Open Pocket GBC checkout.".into()]
+                            vec!["Select the root of an Open Pocket GBC checkout.".into()];
                     }
-                    Ok(Some(path)) => studio.run_job(Job::LoadSram(path), cx),
-                    Ok(None) => {}
-                    Err(error) => studio.job_log = vec![error],
+                    (FileAction::Sram, Ok(Some(path))) => studio.run_job(Job::LoadSram(path), cx),
+                    (FileAction::Flash(target), Ok(Some(path))) => {
+                        let description = format!("{} · {}", target.label(), path.display());
+                        studio.confirm_flash(
+                            Job::WriteFlash(target, path),
+                            &description,
+                            window,
+                            cx,
+                        );
+                    }
+                    (FileAction::Card, Ok(Some(path))) => {
+                        studio.run_job(
+                            Job::PrepareCard(path, studio.install_profile, studio.latest_release),
+                            cx,
+                        );
+                    }
+                    (_, Ok(None)) => {}
+                    (_, Err(error)) => studio.job_log = vec![error],
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    fn install_panel(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(div().text_lg().child("Install"))
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .flex_wrap()
+                    .child(
+                        button(
+                            "source",
+                            if self.latest_release {
+                                "Source · Latest release"
+                            } else {
+                                "Source · Local build"
+                            },
+                        )
+                        .on_click(cx.listener(|studio, _, _, cx| {
+                            studio.latest_release = !studio.latest_release;
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        button(
+                            "profile",
+                            if matches!(self.install_profile, Profile::Minimal) {
+                                "Profile · Minimal"
+                            } else {
+                                "Profile · Full"
+                            },
+                        )
+                        .on_click(cx.listener(|studio, _, _, cx| {
+                            studio.install_profile = match studio.install_profile {
+                                Profile::Full => Profile::Minimal,
+                                Profile::Minimal => Profile::Full,
+                            };
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        button("update", "Update firmware and FPGA").on_click(cx.listener(
+                            |studio, _, win, cx| {
+                                let description = format!(
+                                    "{} firmware and {} bitstream",
+                                    if studio.latest_release {
+                                        "Latest release"
+                                    } else {
+                                        "Local build"
+                                    },
+                                    if matches!(studio.install_profile, Profile::Minimal) {
+                                        "Minimal"
+                                    } else {
+                                        "Full"
+                                    }
+                                );
+                                studio.confirm_flash(
+                                    Job::UpdateBoard(studio.install_profile, studio.latest_release),
+                                    &description,
+                                    win,
+                                    cx,
+                                );
+                            },
+                        )),
+                    )
+                    .child(button("prepare-card", "Prepare SD card").on_click(
+                        cx.listener(|studio, _, _, cx| studio.pick_path(FileAction::Card, cx)),
+                    )),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .flex_wrap()
+                    .child(
+                        button("custom-fw", "Flash firmware file").on_click(cx.listener(
+                            |studio, _, _, cx| {
+                                studio.pick_path(FileAction::Flash(Target::Firmware), cx)
+                            },
+                        )),
+                    )
+                    .child(
+                        button("custom-fpga", "Flash FPGA file").on_click(cx.listener(
+                            |studio, _, _, cx| {
+                                studio.pick_path(FileAction::Flash(Target::Bitstream), cx)
+                            },
+                        )),
+                    )
+                    .child(
+                        button("custom-games", "Flash games file").on_click(cx.listener(
+                            |studio, _, _, cx| {
+                                studio.pick_path(FileAction::Flash(Target::Games), cx)
+                            },
+                        )),
+                    ),
+            )
     }
 
     fn build_page(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -290,11 +459,9 @@ impl Studio {
                         .flex()
                         .gap_2()
                         .flex_wrap()
-                        .child(
-                            button("choose", "Select checkout").on_click(
-                                cx.listener(|studio, _, _, cx| studio.pick_path(true, cx)),
-                            ),
-                        )
+                        .child(button("choose", "Select checkout").on_click(cx.listener(
+                            |studio, _, _, cx| studio.pick_path(FileAction::Checkout, cx),
+                        )))
                         .when(self.checkout.is_some(), |row| {
                             row.child(button("fw", "Build firmware").on_click(cx.listener(
                                 |studio, _, _, cx| studio.run_job(Job::BuildFirmware, cx),
@@ -312,13 +479,12 @@ impl Studio {
                                 )),
                             )
                         })
-                        .child(
-                            button("sram", "Try .fs in SRAM").on_click(
-                                cx.listener(|studio, _, _, cx| studio.pick_path(false, cx)),
-                            ),
-                        ),
+                        .child(button("sram", "Try .fs in SRAM").on_click(
+                            cx.listener(|studio, _, _, cx| studio.pick_path(FileAction::Sram, cx)),
+                        )),
                 )
             })
+            .when(ready, |page| page.child(self.install_panel(cx)))
             .when(!self.job_log.is_empty(), |page| {
                 page.child(
                     div()
@@ -369,6 +535,9 @@ impl Studio {
     }
 
     fn key(&self, key: &str, down: bool) {
+        if self.page != Page::Remote {
+            return;
+        }
         let Some(button) = (match key {
             "up" => Some(b'U'),
             "down" => Some(b'D'),
@@ -389,6 +558,86 @@ impl Studio {
         } else {
             button.to_ascii_lowercase()
         }));
+    }
+    fn request_settings(&mut self, selection: Option<settings::Selection>, cx: &mut Context<Self>) {
+        if matches!(self.status, Status::Connected) && self.connection.is_some() {
+            self.status = Status::Configuring;
+            self.send(Command::Settings(selection));
+            cx.notify();
+        }
+    }
+
+    fn settings_page(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let editable = matches!(self.status, Status::Connected) && self.connection.is_some();
+        let mut page = div()
+            .id("options-body")
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .overflow_y_scroll();
+        page = match self.status {
+            Status::Configuring => page.child("Reading settings from the board…"),
+            Status::Connected if editable => page.child(
+                button("settings-refresh", "Refresh from board")
+                    .on_click(cx.listener(|studio, _, _, cx| studio.request_settings(None, cx))),
+            ),
+            _ => page.child("Connect UART and stop live capture in Remote to read board settings."),
+        };
+        match &self.settings {
+            Some(Ok(options)) => {
+                let mut tabs = div().flex().gap_2().flex_wrap();
+                for (index, label) in settings::PAGES.into_iter().enumerate() {
+                    tabs = tabs.child(button(label, label).on_click(cx.listener(
+                        move |studio, _, _, cx| {
+                            studio.settings_page = index;
+                            cx.notify();
+                        },
+                    )));
+                }
+                page = page.child(tabs);
+                for setting in options
+                    .iter()
+                    .filter(|option| option.page == self.settings_page)
+                {
+                    let mut choices = div().flex().gap_2().flex_wrap();
+                    for (value, label) in setting.choices.iter().enumerate() {
+                        let selection = (setting.page, setting.item, value);
+                        let choice = div()
+                            .id(format!("option-{}-{}-{value}", setting.page, setting.item))
+                            .px_3()
+                            .py_2()
+                            .rounded_md()
+                            .child(label.clone());
+                        choices = choices.child(if value == setting.value {
+                            choice.bg(rgb(0x346080))
+                        } else if editable {
+                            choice
+                                .bg(rgb(0x263244))
+                                .cursor_pointer()
+                                .hover(|style| style.bg(rgb(0x354660)))
+                                .on_click(cx.listener(move |studio, _, _, cx| {
+                                    studio.request_settings(Some(selection), cx)
+                                }))
+                        } else {
+                            choice.text_color(rgb(0x8d99a7))
+                        });
+                    }
+                    page = page.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap_2()
+                            .child(setting.label.clone())
+                            .child(choices),
+                    );
+                }
+            }
+            Some(Err(error)) => page = page.child(error.clone()),
+            None => {}
+        }
+        page
     }
 }
 
@@ -421,6 +670,7 @@ impl Render for Studio {
             }
             Status::Starting(false) => "Negotiating high-speed UART".into(),
             Status::Starting(true) => "Waiting for video at 115200 baud".into(),
+            Status::Configuring => "Reading settings from the board".into(),
             Status::Stopping => "Restoring the control baud rate".into(),
             Status::Live { baud, frames, fps } => {
                 format!("{baud} baud · {fps:.1} fps · {frames} frames")
@@ -471,8 +721,23 @@ impl Render for Studio {
                             studio.page = Page::Build;
                             cx.notify();
                         },
+                    )))
+                    .child(button("settings-tab", "Settings").on_click(cx.listener(
+                        |studio, _, _, cx| {
+                            if studio.page == Page::Remote {
+                                studio.send(Command::Input(b'0'));
+                            }
+                            studio.page = Page::Settings;
+                            if studio.settings.is_none() {
+                                studio.request_settings(None, cx);
+                            }
+                            cx.notify();
+                        },
                     ))),
             )
+            .when(self.page == Page::Settings, |root| {
+                root.child(self.settings_page(cx))
+            })
             .when(self.page == Page::Build, |root| {
                 root.child(self.build_page(cx))
             })
@@ -512,6 +777,24 @@ impl Render for Studio {
                                 cx.listener(|studio, _, _, _| studio.send(Command::StopScreen)),
                             ))
                         })
+                        .when(
+                            matches!(self.status, Status::Live { baud, .. } if baud > 115_200),
+                            |row| {
+                                row.child(
+                                    button(
+                                        "sound",
+                                        if self.sound {
+                                            "Mute live audio"
+                                        } else {
+                                            "Play live audio"
+                                        },
+                                    )
+                                    .on_click(
+                                        cx.listener(|studio, _, _, cx| studio.toggle_sound(cx)),
+                                    ),
+                                )
+                            },
+                        )
                         .when(self.pictures.is_some(), |row| {
                             row.child(
                                 button("png", "Save screenshots").on_click(
@@ -703,6 +986,44 @@ fn main() -> Result<(), Box<dyn Error>> {
                     port.map_or_else(serial::default_port, Ok)?,
                     Path::new(&prefix),
                 );
+            }
+            Some("--settings") => {
+                let port = port.map_or_else(serial::default_port, Ok)?;
+                let mut port = serialport::new(port, 115_200)
+                    .timeout(Duration::from_millis(35))
+                    .open()?;
+                for option in settings::exchange(port.as_mut(), None)? {
+                    println!(
+                        "{} · {} = {}",
+                        settings::PAGES[option.page],
+                        option.label,
+                        option.choices[option.value]
+                    );
+                }
+                return Ok(());
+            }
+            Some("--prepare-sd") => {
+                let directory = args.next().map(PathBuf::from).ok_or_else(|| {
+                    io::Error::other("--prepare-sd requires an SD root directory")
+                })?;
+                let mut profile = Profile::Full;
+                let mut latest = false;
+                for arg in args {
+                    match arg.to_str() {
+                        Some("--minimal") => profile = Profile::Minimal,
+                        Some("--release") => latest = true,
+                        _ => {
+                            return Err(io::Error::other(format!(
+                                "Unknown SD option {}",
+                                arg.to_string_lossy()
+                            ))
+                            .into());
+                        }
+                    }
+                }
+                Job::PrepareCard(directory, profile, latest)
+                    .run(tools::find_checkout().as_deref(), |line| println!("{line}"))?;
+                return Ok(());
             }
             Some("--version") => {
                 println!("Open Pocket Studio {}", env!("CARGO_PKG_VERSION"));

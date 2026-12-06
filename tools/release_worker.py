@@ -162,7 +162,7 @@ class Worker:
             self.update('synthesis', variant=variant)
             command = f'OUT_DIR=build/{variant} SEEDS=1 NEXTPNR_EXTRA="--placer-heap-cell-placement-timeout 100000" '
             if minimal:
-                command += 'DEFS="-D MINIMAL -D INPUT_MOVIES -D SAVESTATES" '
+                command += 'DEFS="-D MINIMAL -D SAVESTATES -D INPUT_MOVIES" '
             else:
                 command += 'DEFS="-D INPUT_MOVIES" '
             try:
