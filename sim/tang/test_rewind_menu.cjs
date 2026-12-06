@@ -7,7 +7,7 @@ const {Sim} = require('../../apps/studio/sim/sim');
 const {join} = require('node:path');
 const root = join(__dirname, '../..');
 
-function checkHistory(type, ramCode, stride, slotCount) {
+function checkHistory(type, ramCode, stride, slotCount, layout = 0xb14a) {
     const flash = Buffer.alloc(8 << 20, 255);
     const rom = fs.readFileSync(join(root, 'games/libbet.gb'));
     rom[0x147] = type;
@@ -33,11 +33,11 @@ function checkHistory(type, ramCode, stride, slotCount) {
                     const unit = this.operation >>> 3;
                     const base = 0x640000 + unit * 0x10000;
                     if (this.operation & 4) {
-                        this.loaded = this.dv.getUint32(base+4,true) === 0xb14a;
+                        this.loaded = this.dv.getUint32(base+4,true) === layout;
                     } else {
                         assert.equal(this.dv.getUint32(base+4,true),0, 'old destination is invalidated before capture');
                         this.dv.setUint32(base, commands.length, true);
-                        this.dv.setUint32(base+4, 0xb14a, true);
+                        this.dv.setUint32(base+4, layout, true);
                     }
                     this.operation = null;
                 }
@@ -96,5 +96,6 @@ function checkHistory(type, ramCode, stride, slotCount) {
 }
 
 checkHistory(0, 0, 1, 11);
+checkHistory(0, 0, 1, 11, 0xb0ca);
 checkHistory(0x1b, 5, 2, 5);
 checkHistory(0x1b, 4, 4, 2);

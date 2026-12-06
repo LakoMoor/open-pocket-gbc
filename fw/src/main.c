@@ -2213,7 +2213,10 @@ static int snapshot_transfer(unsigned unit, int restore) {
     if (result & 1) return STATE_TIMEOUT;
     if (!accepted) return STATE_INVALID;
     if (restore) return result & 2 ? STATE_OK : STATE_INVALID;
-    return header[0] != 0 && header[1] == 0xB14Au ? STATE_OK : STATE_INVALID;
+    // The FPGA also checks its own layout when loading. Accept captures from
+    // both the register-palette controller and the newer RAM-palette layout.
+    unsigned format = header[1];
+    return header[0] != 0 && (format == 0xB0CAu || format == 0xB14Au) ? STATE_OK : STATE_INVALID;
 }
 
 static void snapshot_run(int restore) {
