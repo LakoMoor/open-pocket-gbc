@@ -16,6 +16,10 @@ minimal=0
 if [[ " ${DEFS:-} " =~ [[:space:]](-D[[:space:]]*MINIMAL)([[:space:]]|=) ]]; then
     minimal=1
 fi
+savestates=0
+if [[ " ${DEFS:-} " =~ [[:space:]](-D[[:space:]]*SAVESTATES)([[:space:]]|=) ]]; then
+    savestates=1
+fi
 
 case "$TOP" in
   hdmi_test_top)
@@ -39,11 +43,11 @@ else
   GHDL_NETLISTS=""
   LUT_MAP=""
   wide_luts=1
-  # Full can use the fabric more evenly when the mapper avoids wide-LUT chains.
-  if [ "$TOP" = gbc_top ] && [ "$minimal" = 0 ]; then wide_luts=0; fi
+  # Full and the snapshot controller place more evenly without wide-LUT chains.
+  if [ "$TOP" = gbc_top ] && { [ "$minimal" = 0 ] || [ "$savestates" = 1 ]; }; then wide_luts=0; fi
   if [ "${GOWIN_WIDE_LUTS:-$wide_luts}" = 0 ]; then LUT_MAP="-nowidelut"; fi
   [ "$TOP" = gbc_top ] && GHDL_NETLISTS="read_verilog -overwrite rtl/gen/GBse.v rtl/gen/gbc_snd.v;"
-  if [ "$TOP" = gbc_top ] && [[ " ${DEFS:-} " =~ [[:space:]](-D[[:space:]]*SAVESTATES)([[:space:]]|=) ]]; then
+  if [ "$TOP" = gbc_top ] && [ "$savestates" = 1 ]; then
     bash tools/gen_vhdl.sh --savestates "$OUT"
     GHDL_NETLISTS+=" read_verilog -overwrite \"$OUT/gb_savestates.v\";"
   fi
