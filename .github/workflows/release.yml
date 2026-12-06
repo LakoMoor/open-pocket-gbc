@@ -37,7 +37,7 @@ jobs:
         run: |
           target=$(git ls-remote origin "refs/tags/$RELEASE_TAG" | cut -f1)
           if [ -n "$target" ] && [ "$target" != "$GITHUB_SHA" ]; then
-            echo "Version already belongs to another commit. Bump all three version fields."
+            echo "Version already belongs to another commit. Bump the firmware and app versions."
             exit 1
           fi
   firmware:
@@ -160,6 +160,30 @@ jobs:
             apps/studio/dist/*.AppImage
             apps/studio/dist/*.deb
           if-no-files-found: error
+  studio-native:
+    needs: source
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: apps/studio-native
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.99.0 --profile minimal --component clippy,rustfmt
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+      - run: cargo build --locked --release
+      - run: bash package-macos.sh target/release/open-pocket-studio ../../release-assets
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studio-native-${{ runner.arch }}
+          path: release-assets/OpenPocketStudio-native-*.zip
+          if-no-files-found: error
   android:
     needs: source
     runs-on: ubuntu-24.04
@@ -192,7 +216,7 @@ jobs:
           if-no-files-found: error
   publish:
     if: github.ref == 'refs/heads/main'
-    needs: [source, firmware, fpga, studio, android]
+    needs: [source, firmware, fpga, studio, studio-native, android]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -231,12 +255,12 @@ jobs:
           SOURCE_SHA: ${{ needs.source.outputs.commit }}
         run: |
           cat > release-notes.md <<EOF
-          SD photo gallery on HDMI and LCD: Tools → Screenshots / Print Album / Photos on SD.
-          Supports uncompressed 24/32-bit BMP, fit/actual-size views and panning.
-          Includes virtual Game Boy Printer detection fixes. Minimal has no printer hardware.
+          Open Pocket Studio for macOS adds a Rust and GPUI Fast client with high-speed USB capture.
+          Full supports input movies. Minimal supports input movies and save states.
+          Includes the Russian menu, library improvements, new display and audio options, and fixes for FPGA SRAM loading.
           Update both firmware and the matching FPGA binary; power-cycle after the bitstream update.
-          Validation: automated regressions, firmware build, Full/Minimal placement and passing final timing.
-          Not tested on physical hardware. Native installers are unsigned development builds.
+          GitHub CI runs regressions and verifies final FPGA timing and asset checksums. See docs/PORT.md for physical board tests.
+          The macOS native app has an ad-hoc signature.
           Source: $SOURCE_SHA. Asset hashes: build-manifest.json and SHA256SUMS.
           EOF
           if gh release view "$TAG" >/dev/null 2>&1; then

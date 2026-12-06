@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Open Pocket GBC</title>
-<meta name="description" content="Game Boy and Game Boy Color on the Sipeed Tang Nano 20K: HDMI and LCD, eight menu themes, animated home screens, link cable, Game Genie, apps for Windows and Android. Built only with open-source FPGA tools.">
+<meta name="description" content="Game Boy and Game Boy Color on the Sipeed Tang Nano 20K with HDMI and LCD, input replays, an on-device library and Open Pocket Studio for macOS, Windows, Linux and Android.">
 <meta property="og:title" content="Open Pocket GBC">
 <meta property="og:description" content="Game Boy and Game Boy Color on a $25 FPGA board, built with an open-source toolchain.">
 <meta property="og:image" content="img/home_scenes.png">
@@ -183,14 +183,14 @@ footer a { color: var(--pewter); }
   <div class="wrap">
     <p class="eyebrow">Apps</p>
     <h2>Open Pocket Studio.</h2>
-    <p class="lead">Install firmware and bitstream over USB, prepare an SD card for an update, or play from the keyboard with a live picture of the menu. For Windows, and for Android over USB OTG.</p>
+    <p class="lead">Control the Tang Nano 20K from your computer and see its HDMI and LCD output live over USB. Open Pocket Studio for macOS uses Rust and GPUI Fast and captures over UART at 2 Mbaud.</p>
     <div class="split" style="margin-top:60px">
-      <div><img src="img/studio.png" alt="Open Pocket Studio for Windows"><p class="caption">Studio for Windows (Electron). Latest release, a local build or your own files.</p></div>
+      <div><img src="img/studio_macos.png" alt="Native Open Pocket Studio on macOS showing live HDMI and LCD capture"><p class="caption">macOS Studio builds firmware and FPGA bitstreams from your checkout and can load a bitstream into SRAM for testing.</p></div>
       <div class="phones"><img src="img/android_remote.png" alt="Android remote"><img src="img/android_update.png" alt="Android update"></div>
     </div>
     <div class="btns" style="justify-content:flex-start;margin-top:40px">
-      <a class="btn solid" href="https://github.com/LakoMoor/open-pocket-gbc/releases/latest">Get the apps</a>
-      <a class="btn" href="https://github.com/LakoMoor/open-pocket-gbc/tree/main/apps">Source</a>
+      <a class="btn solid" href="https://github.com/LakoMoor/open-pocket-gbc/releases/latest">Download Studio and firmware</a>
+      <a class="btn" href="https://github.com/LakoMoor/open-pocket-gbc/tree/main/apps/studio-native">Native Studio source</a>
     </div>
   </div>
 </section>

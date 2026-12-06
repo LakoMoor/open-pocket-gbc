@@ -162,7 +162,9 @@ class Worker:
             self.update('synthesis', variant=variant)
             command = f'OUT_DIR=build/{variant} SEEDS=1 NEXTPNR_EXTRA="--placer-heap-cell-placement-timeout 100000" '
             if minimal:
-                command += 'DEFS="-D MINIMAL" PNR_OPTS="--pre-pack rtl/board/place.py --sdc rtl/board/clocks_min.sdc --vopt ioreg_in_iob" '
+                command += 'DEFS="-D MINIMAL -D INPUT_MOVIES -D SAVESTATES" '
+            else:
+                command += 'DEFS="-D INPUT_MOVIES" '
             try:
                 self.bash(command + 'bash build.sh gbc_top', timeout=1200, log=f'{variant}-synthesis.log')
             except RuntimeError:

@@ -18,7 +18,14 @@ impl TextLayer {
         self.flags = data[0];
         if data.len() > 1 {
             self.cells.clear();
-            self.cells.extend(data[1..].chunks_exact(2).map(word));
+            self.cells.extend(
+                data[1..]
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
+                    .copied()
+                    .map(u16::from_le_bytes),
+            );
         }
         changed
     }
@@ -122,13 +129,13 @@ impl Screen {
             Packet::Row(y, pixels) => {
                 let row = &mut self.pixels[y * WIDTH..(y + 1) * WIDTH];
                 let changed = row != pixels;
-                row.copy_from_slice(&pixels);
+                row.copy_from_slice(pixels);
                 changed
             }
             Packet::Data(b'P', data) => {
                 self.gbc = data[0] != 0;
                 self.raw = data[1] != 0;
-                for (color, rgb) in self.dmg.iter_mut().zip(data[2..].chunks_exact(3)) {
+                for (color, rgb) in self.dmg.iter_mut().zip(data[2..].as_chunks::<3>().0) {
                     *color = u32::from_be_bytes([0, rgb[0], rgb[1], rgb[2]]);
                 }
                 true

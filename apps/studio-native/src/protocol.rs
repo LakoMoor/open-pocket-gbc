@@ -3,7 +3,7 @@ pub const HEIGHT: usize = 144;
 
 pub enum Packet<'a> {
     Text(&'a [u8]),
-    Row(usize, [u16; WIDTH]),
+    Row(usize, &'a [u16; WIDTH]),
     Data(u8, &'a [u8]),
 }
 
@@ -46,7 +46,7 @@ impl Parser {
                     Some(None) => consumed += 2,
                     Some(Some((size, pixels))) => {
                         consumed += 3 + size;
-                        emit(Packet::Row(y.into(), pixels));
+                        emit(Packet::Row(y.into(), &pixels));
                     }
                 }
                 continue;
@@ -80,7 +80,7 @@ impl Parser {
                     && let Some(Some((used, pixels))) = packed(&payload[1..], 2)
                     && used + 1 == length
                 {
-                    emit(Packet::Row(y, pixels));
+                    emit(Packet::Row(y, &pixels));
                 }
             } else {
                 emit(Packet::Data(tag, payload));
@@ -129,10 +129,10 @@ fn masked(bytes: &[u8]) -> Option<Row> {
     let mut at = 0;
     let mut previous = [0; 2];
     let mut pixels = [0; WIDTH];
-    for group in pixels.chunks_exact_mut(16) {
+    for group in pixels.as_chunks_mut::<16>().0 {
         let mask = *bytes.get(at)?;
         at += 1;
-        for (index, pair) in group.chunks_exact_mut(2).enumerate() {
+        for (index, pair) in group.as_chunks_mut::<2>().0.iter_mut().enumerate() {
             if mask & (1 << index) == 0 {
                 let bytes = bytes.get(at..at + 4)?;
                 previous = [word(bytes), word(&bytes[2..])];
@@ -173,7 +173,13 @@ mod tests {
                         9 => [0x0a09; 2],
                         _ => panic!("unexpected row {y}"),
                     };
-                    assert!(pixels.chunks_exact(2).all(|pair| pair == expected));
+                    assert!(
+                        pixels
+                            .as_chunks::<2>()
+                            .0
+                            .iter()
+                            .all(|pair| *pair == expected)
+                    );
                     tags.push(y as u8);
                 }
                 Packet::Data(tag, _) => panic!("unexpected tag {tag}"),

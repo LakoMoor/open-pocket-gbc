@@ -394,7 +394,7 @@ impl Studio {
 
 fn render_image(source: &RgbaImage) -> Arc<RenderImage> {
     let mut bgra = source.clone();
-    for pixel in bgra.chunks_exact_mut(4) {
+    for pixel in bgra.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
     Arc::new(RenderImage::new(vec![image::Frame::new(bgra)]))
