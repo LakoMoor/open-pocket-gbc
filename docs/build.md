@@ -96,9 +96,17 @@ Pass Verilog defines through `DEFS`, e.g. `DEFS="-D MENU_AT_BOOT -D VIDEO_720P" 
 | `CUSTOM_DMG_PALETTE` | Add support for four custom RGB555 shades from `Palette.opal` on SD. |
 | `I2S_AUDIO` | Output stereo I2S (16-bit samples, 32-bit slots, approximately 48 kHz) on the DualShock pins. Use GPIO buttons or USB controls with this build. BCLK is pin 17, WS pin 18, DATA pin 20. Use a 3.3 V-compatible DAC that accepts I2S without MCLK. |
 | `MINIMAL` | The low-power bitstream (`opgbc_fpga_min.bin` in the releases): no HDMI and no PLL for it, no LEDs, link port, printer, Bluetooth, cartridge port or USB audio. Only the LCD, the speaker, the buttons and DualShock, SD and the USB remote stay. Build with `DEFS="-D MINIMAL" ./build.sh gbc_top` to select constraints without HDMI clocks. |
-| `SCR_ENGINE` | Hardware encoder for the live screen (`rtl/sys/scr_engine.sv`). Does not fit next to the full design. |
+| `SCR_ENGINE` | Hardware encoder for the live screen (`rtl/sys/scr_engine.sv`). Experimental. This stream mode carries video without UART audio. |
 | `NO_CART_PORT` | Leaves out the cartridge flash / original-cartridge reader port. |
 | `HDMI_MIN_INFOFRAMES` | Only the AVI InfoFrame on HDMI (no SPD or audio InfoFrame). |
+
+The following command builds the Minimal profile with input movies, instant saves and rewind.
+
+```sh
+DEFS="-D MINIMAL -D INPUT_MOVIES -D SAVESTATES" OUT_DIR=build/minimal-states ./build.sh gbc_top
+```
+
+Set `GHDL` to the standalone executable if the copy in the macOS CAD suite fails to start. Instant saves and rewind use volatile SDRAM. Input movies are stored on the SD card, and conventional cartridge saves follow the normal save path.
 
 ### Regenerating generated files
 
