@@ -1,0 +1,14 @@
+[package]
+name = "open-pocket-studio"
+version = "1.9.2"
+edition = "2024"
+publish = false
+
+[dependencies]
+gpui = { package = "gpui-fast", version = "=0.1.17" }
+gpui-platform = { package = "gpui-fast-platform", version = "=0.1.17", features = ["font-kit", "runtime_shaders", "wayland", "x11"] }
+image = { version = "=0.25.10", default-features = false, features = ["png"] }
+serialport = { version = "=4.10.1", default-features = false }
+
+[profile.dev]
+debug = 0
