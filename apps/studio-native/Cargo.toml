@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+fatfs = { version = "=0.3.6", default-features = false, features = ["std", "alloc"] }
 gpui = { package = "gpui-fast", version = "=0.1.17" }
 gpui-platform = { package = "gpui-fast-platform", version = "=0.1.17", features = ["font-kit", "runtime_shaders", "wayland", "x11"] }
 image = { version = "=0.25.10", default-features = false, features = ["png"] }

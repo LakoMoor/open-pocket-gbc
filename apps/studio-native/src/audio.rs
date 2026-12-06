@@ -42,4 +42,20 @@ impl Playback {
             std::mem::take(&mut self.pending),
         ));
     }
+
+    pub fn beep(&self, command: u32) {
+        let milliseconds = (command >> 16) & 0xfff;
+        if milliseconds == 0 || self.sink.len() >= 4 {
+            return;
+        }
+        let frequency = 1_000_000.0 / (8.0 * f64::from((command & 0xfff) + 1));
+        let tone = (0..milliseconds * RATE / 1000)
+            .map(|index| {
+                let phase = f64::from(index) * frequency / f64::from(RATE);
+                if phase.fract() < 0.5 { 1310i16 } else { -1310 }
+            })
+            .collect::<Vec<_>>();
+        self.sink.append(SamplesBuffer::new(1, RATE, tone));
+        self.sink.play();
+    }
 }

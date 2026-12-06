@@ -37,7 +37,11 @@ The checked-in CPU and APU netlists are enough for a normal build. To regenerate
 
 The Tang Nano exposes two FTDI interfaces. The remote selects the second `/dev/cu.usbserial-…` port, the one whose name ends in `1` on the tested board. Use `--port` to choose another. JTAG and serial use separate interfaces. If the FPGA ID is unstable, try `JTAG_FREQ=1000000 ./flash.sh detect` and use the same setting for the next programming command.
 
-In Open Pocket Studio, open **Install → This checkout → Select checkout**, then **Build FPGA bitstream**. **IDE → Build** builds the menu firmware. **Try the bitstream until power off** loads SRAM, and **Update everything** installs both artifacts. The app searches `/opt/homebrew/bin` and `/usr/local/bin` for tools when started from Finder. For an HDMI capture card, install FFmpeg and allow camera access for the app running FFmpeg when macOS prompts. Use `--device INDEX` with `tools/record.py` or the third argument of `grab.sh` to select an AVFoundation video input.
+On macOS, download **OpenPocketStudio-native** for your processor from the project’s release. Open **Build and flash → Select checkout** and choose the project root. **Build firmware**, **Build Full FPGA**, and **Build Minimal FPGA** use the checkout’s build scripts. **Try .fs in SRAM** loads the bitstream until power off. **Update firmware and FPGA** writes the selected local or release images to SPI flash after confirmation. The native app also prepares SD update files.
+
+Open **Remote** and start live capture for 2 Mbaud UART video. **Record WebM** requires FFmpeg with VP9 and Opus support. The **Simulator** tab can run the RTL simulator built by Verilator or the firmware-only model using Node.js. **Firmware sources** opens files in your configured editor and can build and run the firmware.
+
+For builds launched from Finder, Studio looks for tools in the checkout, `/opt/homebrew/bin` and `/usr/local/bin`. For an HDMI capture card, install FFmpeg and allow camera access for the app running FFmpeg when macOS prompts. Use `--device INDEX` with `tools/record.py` or the third argument of `grab.sh` to select an AVFoundation video input.
 
 The **FPGA profile** selector controls which checkout bitstream Studio builds or installs. Both profiles include input movies. **Full** uses HDMI at 480p. **Minimal** uses the LCD and includes instant saves and rewind. It requires a working GHDL executable.
 

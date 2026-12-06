@@ -1,9 +1,11 @@
 mod audio;
 mod install;
 mod protocol;
+mod recording;
 mod screen;
 mod serial;
 mod settings;
+mod simulator;
 mod tools;
 mod update;
 
@@ -13,6 +15,7 @@ use gpui::{
 };
 use image::RgbaImage;
 use install::Target;
+use recording::Recording;
 use screen::{Pictures, Screen};
 use serial::{Command, Connection, Status};
 use std::{
@@ -46,6 +49,36 @@ enum Page {
     Remote,
     Build,
     Settings,
+    Simulator,
+    Sources,
+}
+
+struct SimulatorPane {
+    session: Option<simulator::Session>,
+    mode: simulator::Mode,
+    hdmi: Option<Arc<RenderImage>>,
+    lcd: Option<Arc<RenderImage>>,
+    revision: u64,
+    image_revisions: [u64; 2],
+    keys: u16,
+    status: String,
+    log: String,
+}
+
+impl Default for SimulatorPane {
+    fn default() -> Self {
+        Self {
+            session: None,
+            mode: simulator::Mode::Rtl { hdmi: true },
+            hdmi: None,
+            lcd: None,
+            revision: 0,
+            image_revisions: [0; 2],
+            keys: 0,
+            status: String::new(),
+            log: String::new(),
+        }
+    }
 }
 
 struct Studio {
@@ -69,6 +102,9 @@ struct Studio {
     sound: bool,
     install_profile: Profile,
     latest_release: bool,
+    recording: Option<Recording>,
+    simulator: SimulatorPane,
+    simulate_after_build: bool,
 }
 
 impl Studio {
@@ -78,6 +114,7 @@ impl Studio {
         let activation = cx.observe_window_activation(window, |studio, window, _| {
             if !window.is_window_active() {
                 studio.send(Command::Input(b'0'));
+                studio.sim_keys(0);
             }
         });
         cx.spawn(async move |entity, cx| {
@@ -113,6 +150,9 @@ impl Studio {
             sound: false,
             install_profile: Profile::Full,
             latest_release: true,
+            recording: None,
+            simulator: SimulatorPane::default(),
+            simulate_after_build: false,
         };
         if live && studio.connect() {
             studio.send(Command::Screen(false));
@@ -165,6 +205,8 @@ impl Studio {
 
     fn update(&mut self, cx: &mut Context<Self>) {
         self.update_job(cx);
+        self.update_simulator(cx);
+        self.update_recording(cx);
         let Some(connection) = &self.connection else {
             return;
         };
@@ -206,6 +248,386 @@ impl Studio {
         cx.notify();
     }
 
+    fn start_simulator(&mut self, fresh: bool, cx: &mut Context<Self>) {
+        if self.simulator.session.is_some() || self.job.is_some() {
+            return;
+        }
+        let Some(root) = self.checkout.clone() else {
+            self.simulator.status = "Select a checkout in Build and flash.".into();
+            cx.notify();
+            return;
+        };
+        match simulator::Session::start(root, self.simulator.mode, fresh) {
+            Ok(session) => {
+                let mode = self.simulator.mode;
+                if let Some(image) = self.simulator.hdmi.take() {
+                    cx.drop_image(image, None);
+                }
+                if let Some(image) = self.simulator.lcd.take() {
+                    cx.drop_image(image, None);
+                }
+                self.simulator = SimulatorPane {
+                    session: Some(session),
+                    mode,
+                    status: "Starting simulator…".into(),
+                    ..Default::default()
+                };
+            }
+            Err(error) => self.simulator.status = error.to_string(),
+        }
+        cx.notify();
+    }
+
+    fn update_simulator(&mut self, cx: &mut Context<Self>) {
+        let sim = &mut self.simulator;
+        let Some(session) = &sim.session else { return };
+        let Ok(state) = session.state.lock() else {
+            return;
+        };
+        if state.revision == sim.revision {
+            return;
+        }
+        sim.revision = state.revision;
+        if state.hdmi_revision != sim.image_revisions[0] {
+            if let Some(image) = sim.hdmi.replace(render_image(&state.hdmi)) {
+                cx.drop_image(image, None);
+            }
+            sim.image_revisions[0] = state.hdmi_revision;
+        }
+        if state.lcd_revision != sim.image_revisions[1] {
+            if let Some(image) = sim.lcd.replace(render_image(&state.lcd)) {
+                cx.drop_image(image, None);
+            }
+            sim.image_revisions[1] = state.lcd_revision;
+        }
+        let start = state.log.len().saturating_sub(12);
+        sim.log = state
+            .log
+            .iter()
+            .skip(start)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join("\n");
+        let finished = state.finished;
+        if state.ms > 0 {
+            sim.status = format!("{:.2} seconds simulated", f64::from(state.ms) / 1000.0);
+        }
+        drop(state);
+        if finished {
+            sim.session = None;
+            sim.keys = 0;
+            sim.status = "Simulator stopped".into();
+        }
+        cx.notify();
+    }
+
+    fn sim_keys(&mut self, state: u16) {
+        if let Some(session) = &self.simulator.session
+            && state != self.simulator.keys
+        {
+            self.simulator.keys = state;
+            let _ = session.input.send(simulator::Input::Buttons(state));
+        }
+    }
+
+    fn sources_page(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let sources = self
+            .checkout
+            .as_deref()
+            .map(tools::source_files)
+            .transpose();
+        let mut page = div()
+            .id("sources-body")
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .overflow_y_scroll();
+        match sources {
+            Ok(Some(sources)) => {
+                page = page.child(
+                    "Open a firmware source file in your text editor, then build it in Studio.",
+                );
+                if self.job.is_none() {
+                    page = page.child(
+                        div()
+                            .flex()
+                            .gap_2()
+                            .flex_wrap()
+                            .child(
+                                button("source-build", "Build firmware").on_click(cx.listener(
+                                    |studio, _, _, cx| studio.run_job(Job::BuildFirmware, cx),
+                                )),
+                            )
+                            .child(button("source-run", "Build and run in simulator").on_click(
+                                cx.listener(|studio, _, _, cx| {
+                                    studio.run_job(Job::BuildFirmware, cx);
+                                    studio.simulate_after_build = studio.job.is_some();
+                                }),
+                            ))
+                            .child(button("source-flash", "Flash built firmware").on_click(
+                                cx.listener(|studio, _, win, cx| {
+                                    if let Some(root) = &studio.checkout {
+                                        let path = root.join("fw/build/fw.bin");
+                                        let description = path.display().to_string();
+                                        studio.confirm_flash(
+                                            Job::WriteFlash(Target::Firmware, path),
+                                            &description,
+                                            win,
+                                            cx,
+                                        );
+                                    }
+                                }),
+                            )),
+                    );
+                }
+                for (path, label) in sources {
+                    page = page.child(
+                        div()
+                            .id(label.clone())
+                            .cursor_pointer()
+                            .p_2()
+                            .rounded_md()
+                            .bg(rgb(0x263244))
+                            .hover(|style| style.bg(rgb(0x354660)))
+                            .child(label)
+                            .on_click(cx.listener(move |studio, _, _, cx| {
+                                if let Err(error) = tools::open_source(&path) {
+                                    studio.job_log = vec![error.to_string()];
+                                    cx.notify();
+                                }
+                            })),
+                    );
+                }
+            }
+            Ok(None) => page = page.child("Select a checkout in Build and flash."),
+            Err(error) => page = page.child(error.to_string()),
+        }
+        page.when(!self.job_log.is_empty(), |page| {
+            page.child(div().text_sm().child(self.job_log.join("\n")))
+        })
+    }
+
+    fn simulator_page(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let panel = &self.simulator;
+        let idle = panel.session.is_none() && self.job.is_none();
+        div()
+            .id("sim-body")
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .flex_wrap()
+                    .when(idle, |row| {
+                        row.child(
+                            button(
+                                "sim-rtl",
+                                if matches!(panel.mode, simulator::Mode::Rtl { .. }) {
+                                    "✓ FPGA RTL"
+                                } else {
+                                    "FPGA RTL"
+                                },
+                            )
+                            .on_click(cx.listener(
+                                |studio, _, _, cx| {
+                                    studio.simulator.mode = simulator::Mode::Rtl { hdmi: true };
+                                    cx.notify();
+                                },
+                            )),
+                        )
+                        .child(
+                            button(
+                                "sim-fast",
+                                if panel.mode == simulator::Mode::Firmware {
+                                    "✓ Firmware model"
+                                } else {
+                                    "Firmware model"
+                                },
+                            )
+                            .on_click(cx.listener(
+                                |studio, _, _, cx| {
+                                    studio.simulator.mode = simulator::Mode::Firmware;
+                                    cx.notify();
+                                },
+                            )),
+                        )
+                        .when_some(
+                            match panel.mode {
+                                simulator::Mode::Rtl { hdmi } => Some(hdmi),
+                                _ => None,
+                            },
+                            |row, hdmi| {
+                                row.child(
+                                    button("sim-hdmi", if hdmi { "HDMI on" } else { "HDMI off" })
+                                        .on_click(cx.listener(move |studio, _, _, cx| {
+                                            studio.simulator.mode =
+                                                simulator::Mode::Rtl { hdmi: !hdmi };
+                                            cx.notify();
+                                        })),
+                                )
+                            },
+                        )
+                        .child(button("sim-build", "Build RTL simulator").on_click(
+                            cx.listener(|studio, _, _, cx| studio.run_job(Job::BuildSimulator, cx)),
+                        ))
+                        .child(
+                            button("sim-run", "Run built firmware").on_click(cx.listener(
+                                |studio, _, win, cx| {
+                                    studio.focus.focus(win, cx);
+                                    studio.start_simulator(true, cx);
+                                },
+                            )),
+                        )
+                        .child(
+                            button("sim-resume", "Resume saved flash").on_click(cx.listener(
+                                |studio, _, win, cx| {
+                                    studio.focus.focus(win, cx);
+                                    studio.start_simulator(false, cx);
+                                },
+                            )),
+                        )
+                        .child(
+                            button("sim-sd-export", "Open SD files").on_click(cx.listener(
+                                |studio, _, _, cx| {
+                                    cx.spawn(async move |entity, cx| {
+                                        let outcome = cx
+                                            .background_executor()
+                                            .spawn(async { simulator::export_sd() })
+                                            .await;
+                                        let _ = entity.update(cx, |studio, cx| {
+                                            match outcome {
+                                                Ok(path) => cx.reveal_path(&path),
+                                                Err(error) => {
+                                                    studio.simulator.status = error.to_string()
+                                                }
+                                            }
+                                            cx.notify();
+                                        });
+                                    })
+                                    .detach();
+                                    studio.simulator.status = "Reading simulated SD card…".into();
+                                    cx.notify();
+                                },
+                            )),
+                        )
+                    })
+                    .when(panel.session.is_some(), |row| {
+                        row.child(button("sim-stop", "Stop simulation").on_click(cx.listener(
+                            |studio, _, _, _| {
+                                if let Some(session) = &studio.simulator.session {
+                                    let _ = session.input.send(simulator::Input::Stop);
+                                }
+                            },
+                        )))
+                    }),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(rgb(0xa6c0dc))
+                    .child(panel.status.clone()),
+            )
+            .child(
+                div()
+                    .flex()
+                    .gap_4()
+                    .items_start()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(420.))
+                            .bg(rgb(0x080c10))
+                            .when_some(panel.hdmi.clone(), |stage, image| {
+                                stage.child(img(image).size_full())
+                            }),
+                    )
+                    .child(
+                        div()
+                            .size(px(128.))
+                            .bg(rgb(0x080c10))
+                            .when_some(panel.lcd.clone(), |stage, image| {
+                                stage.child(img(image).size_full())
+                            }),
+                    ),
+            )
+            .when(!panel.log.is_empty(), |page| {
+                page.child(div().text_sm().child(panel.log.clone()))
+            })
+            .when(!self.job_log.is_empty(), |page| {
+                page.child(div().text_sm().child(self.job_log.join("\n")))
+            })
+    }
+
+    fn update_recording(&mut self, cx: &mut Context<Self>) {
+        let Some(recording) = &mut self.recording else {
+            return;
+        };
+        if !matches!(self.status, Status::Live { .. }) && !recording.finishing {
+            recording.finish();
+        }
+        let result = match recording.result.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                Err(io::Error::other("Recording worker stopped"))
+            }
+        };
+        self.notice = result.map_or_else(
+            |error| error.to_string(),
+            |path| format!("Recording saved to {}", path.display()),
+        );
+        self.recording = None;
+        cx.notify();
+    }
+
+    fn record(&mut self, cx: &mut Context<Self>) {
+        if let Some(recording) = &mut self.recording {
+            recording.finish();
+            cx.notify();
+            return;
+        }
+        let directory =
+            env::home_dir().map_or_else(|| PathBuf::from("."), |path| path.join("Movies"));
+        let selected = cx.prompt_for_new_path(&directory, Some("Open Pocket.webm"));
+        cx.spawn(async move |entity, cx| {
+            let result = match selected.await {
+                Ok(Ok(Some(path))) => Ok(path.with_extension("webm")),
+                Ok(Ok(None)) => return,
+                Ok(Err(error)) => Err(error.to_string()),
+                Err(error) => Err(error.to_string()),
+            };
+            let _ = entity.update(cx, |studio, cx| {
+                match result {
+                    Ok(path) => {
+                        if let Some(connection) = &studio.connection
+                            && matches!(studio.status, Status::Live { .. })
+                            && studio.recording.is_none()
+                        {
+                            match connection.record(path) {
+                                Ok(recording) => {
+                                    studio.recording = Some(recording);
+                                    studio.notice.clear();
+                                }
+                                Err(error) => studio.notice = error.to_string(),
+                            }
+                        }
+                    }
+                    Err(error) => studio.notice = error,
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn update_job(&mut self, cx: &mut Context<Self>) {
         let Some(job) = &self.job else { return };
         let mut changed = false;
@@ -219,11 +641,16 @@ impl Studio {
                     self.job_log.push(line);
                 }
                 JobEvent::Done(result) => {
+                    let run = std::mem::take(&mut self.simulate_after_build) && result.is_ok();
                     self.job_log.push(match result {
                         Ok(()) => "Completed".into(),
                         Err(error) => error.to_string(),
                     });
                     self.job = None;
+                    if run {
+                        self.page = Page::Simulator;
+                        self.start_simulator(true, cx);
+                    }
                     break;
                 }
             }
@@ -534,7 +961,29 @@ impl Studio {
         .detach();
     }
 
-    fn key(&self, key: &str, down: bool) {
+    fn key(&mut self, key: &str, down: bool) {
+        if self.page == Page::Simulator {
+            let code = match key {
+                "up" => 0,
+                "down" => 1,
+                "left" => 2,
+                "right" => 3,
+                "x" => 4,
+                "z" => 5,
+                "backspace" => 6,
+                "enter" => 7,
+                "escape" | "m" => 8,
+                "r" => 9,
+                _ => return,
+            };
+            let mask = 1 << code;
+            self.sim_keys(if down {
+                self.simulator.keys | mask
+            } else {
+                self.simulator.keys & !mask
+            });
+            return;
+        }
         if self.page != Page::Remote {
             return;
         }
@@ -709,6 +1158,7 @@ impl Render for Studio {
                     .gap_2()
                     .child(button("remote-tab", "Remote").on_click(cx.listener(
                         |studio, _, _, cx| {
+                            studio.sim_keys(0);
                             studio.page = Page::Remote;
                             cx.notify();
                         },
@@ -718,6 +1168,7 @@ impl Render for Studio {
                             if studio.page == Page::Remote {
                                 studio.send(Command::Input(b'0'));
                             }
+                            studio.sim_keys(0);
                             studio.page = Page::Build;
                             cx.notify();
                         },
@@ -727,14 +1178,38 @@ impl Render for Studio {
                             if studio.page == Page::Remote {
                                 studio.send(Command::Input(b'0'));
                             }
+                            studio.sim_keys(0);
                             studio.page = Page::Settings;
                             if studio.settings.is_none() {
                                 studio.request_settings(None, cx);
                             }
                             cx.notify();
                         },
-                    ))),
+                    )))
+                    .child(button("sim-tab", "Simulator").on_click(cx.listener(
+                        |studio, _, _, cx| {
+                            studio.send(Command::Input(b'0'));
+                            studio.page = Page::Simulator;
+                            cx.notify();
+                        },
+                    )))
+                    .child(
+                        button("sources-tab", "Firmware sources").on_click(cx.listener(
+                            |studio, _, _, cx| {
+                                studio.send(Command::Input(b'0'));
+                                studio.sim_keys(0);
+                                studio.page = Page::Sources;
+                                cx.notify();
+                            },
+                        )),
+                    ),
             )
+            .when(self.page == Page::Sources, |root| {
+                root.child(self.sources_page(cx))
+            })
+            .when(self.page == Page::Simulator, |root| {
+                root.child(self.simulator_page(cx))
+            })
             .when(self.page == Page::Settings, |root| {
                 root.child(self.settings_page(cx))
             })
@@ -759,9 +1234,12 @@ impl Render for Studio {
                             row.child(button("fast", "Start live capture").on_click(
                                 cx.listener(|studio, _, _, _| studio.send(Command::Screen(false))),
                             ))
+                            .child(button("slow", "115200 baud").on_click(
+                                cx.listener(|studio, _, _, _| studio.send(Command::Screen(true))),
+                            ))
                             .child(
-                                button("slow", "115200 baud").on_click(cx.listener(
-                                    |studio, _, _, _| studio.send(Command::Screen(true)),
+                                button("menu-snapshot", "Show menu").on_click(cx.listener(
+                                    |studio, _, _, _| studio.send(Command::MenuSnapshot),
                                 )),
                             )
                         })
@@ -803,6 +1281,31 @@ impl Render for Studio {
                             )
                         }),
                 )
+                .when(
+                    idle || matches!(self.status, Status::Live { .. }),
+                    |remote| {
+                        let mut controls = div().flex().gap_2().flex_wrap();
+                        for (label, key) in [
+                            ("↑", b'U'),
+                            ("↓", b'D'),
+                            ("←", b'L'),
+                            ("→", b'R'),
+                            ("A", b'A'),
+                            ("B", b'B'),
+                            ("Select", b'S'),
+                            ("Start", b'T'),
+                            ("Menu", b'M'),
+                            ("Reset", b'X'),
+                        ] {
+                            controls = controls.child(button(label, label).on_click(cx.listener(
+                                move |studio, _, _, _| {
+                                    studio.send(Command::Pulse(key));
+                                },
+                            )));
+                        }
+                        remote.child(controls)
+                    },
+                )
                 .child(div().text_sm().text_color(rgb(0xa6c0dc)).child(status))
                 .child(
                     div()
@@ -820,6 +1323,26 @@ impl Render for Studio {
                                 .bg(rgb(0x080c10))
                                 .when_some(self.hdmi.clone(), |stage, image| {
                                     stage.child(img(image).size_full())
+                                })
+                                .when(
+                                    matches!(self.status, Status::Live { .. })
+                                        && self.recording.is_none(),
+                                    |row| {
+                                        row.child(button("record", "Record WebM").on_click(
+                                            cx.listener(|studio, _, _, cx| studio.record(cx)),
+                                        ))
+                                    },
+                                )
+                                .when_some(self.recording.as_ref(), |row, recording| {
+                                    if recording.finishing {
+                                        row.child(div().px_3().py_2().child("Saving recording…"))
+                                    } else {
+                                        row.child(
+                                            button("record-stop", "Finish recording").on_click(
+                                                cx.listener(|studio, _, _, cx| studio.record(cx)),
+                                            ),
+                                        )
+                                    }
                                 })
                                 .when(self.hdmi.is_none(), |stage| stage.child("HDMI preview")),
                         )
@@ -880,12 +1403,13 @@ fn decode(input: &Path, prefix: &Path) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn capture_check(port: String, prefix: &Path) -> Result<(), Box<dyn Error>> {
+fn capture_check(port: String, prefix: &Path, record: bool) -> Result<(), Box<dyn Error>> {
     let connection = Connection::open(port)?;
     connection.commands.send(Command::Screen(false))?;
     let started = Instant::now();
     let mut final_status = None;
     let mut failure = None;
+    let mut recording = None;
     while started.elapsed() < Duration::from_secs(8) {
         {
             let update = connection
@@ -893,7 +1417,12 @@ fn capture_check(port: String, prefix: &Path) -> Result<(), Box<dyn Error>> {
                 .lock()
                 .map_err(|_| io::Error::other("UART worker failed"))?;
             match &update.status {
-                Status::Live { .. } => final_status = Some(update.status.clone()),
+                Status::Live { .. } => {
+                    final_status = Some(update.status.clone());
+                    if record && recording.is_none() && update.pictures.is_some() {
+                        recording = Some(connection.record(prefix.with_extension("webm"))?);
+                    }
+                }
                 Status::Error(error) => {
                     failure = Some(error.clone());
                     break;
@@ -907,6 +1436,11 @@ fn capture_check(port: String, prefix: &Path) -> Result<(), Box<dyn Error>> {
         update.log.retain(|line| !line.starts_with("#HELLO "));
     }
     let _ = connection.commands.send(Command::StopScreen);
+    if let Some(recording) = &mut recording {
+        recording.finish();
+        let saved = recording.result.recv_timeout(Duration::from_secs(30))??;
+        println!("Saved {}", saved.display());
+    }
     let stopped = Instant::now();
     while stopped.elapsed() < Duration::from_secs(5) {
         let update = connection
@@ -978,13 +1512,14 @@ fn main() -> Result<(), Box<dyn Error>> {
                     .ok_or_else(|| io::Error::other("--decode requires an output prefix"))?;
                 return decode(Path::new(&input), Path::new(&prefix));
             }
-            Some("--capture-check") => {
+            Some("--capture-check" | "--record-check") => {
                 let prefix = args
                     .next()
                     .ok_or_else(|| io::Error::other("--capture-check requires an output prefix"))?;
                 return capture_check(
                     port.map_or_else(serial::default_port, Ok)?,
                     Path::new(&prefix),
+                    argument == "--record-check",
                 );
             }
             Some("--settings") => {
@@ -1001,6 +1536,58 @@ fn main() -> Result<(), Box<dyn Error>> {
                     );
                 }
                 return Ok(());
+            }
+            Some("--simulate") => {
+                let mode = match args.next().as_deref().and_then(|mode| mode.to_str()) {
+                    Some("rtl") => simulator::Mode::Rtl { hdmi: true },
+                    Some("firmware") => simulator::Mode::Firmware,
+                    _ => return Err(io::Error::other("--simulate expects rtl or firmware").into()),
+                };
+                let root =
+                    tools::find_checkout().ok_or_else(|| io::Error::other("Select a checkout"))?;
+                let session = simulator::Session::start(root, mode, true)?;
+                let start = Instant::now();
+                let mut stopped = None;
+                loop {
+                    {
+                        let state = session
+                            .state
+                            .lock()
+                            .map_err(|_| io::Error::other("Simulator worker failed"))?;
+                        if state.finished {
+                            for line in &state.log {
+                                println!("{line}");
+                            }
+                            println!(
+                                "{} ms simulated · {} HDMI updates · {} LCD updates",
+                                state.ms, state.hdmi_revision, state.lcd_revision
+                            );
+                            if state.ms == 0 || state.hdmi_revision == 0 || state.lcd_revision == 0
+                            {
+                                return Err(io::Error::other(
+                                    "Simulator did not produce both displays",
+                                )
+                                .into());
+                            }
+                            return Ok(());
+                        }
+                        if stopped.is_none()
+                            && (state.lcd_revision > 0 && state.hdmi_revision > 0
+                                || start.elapsed() >= Duration::from_secs(90))
+                        {
+                            session.input.send(simulator::Input::Stop)?;
+                            stopped = Some(Instant::now());
+                        }
+                    }
+                    if stopped.is_some_and(|stop| stop.elapsed() >= Duration::from_secs(10)) {
+                        return Err(io::Error::new(
+                            io::ErrorKind::TimedOut,
+                            "Simulator stop timed out",
+                        )
+                        .into());
+                    }
+                    std::thread::sleep(Duration::from_millis(40));
+                }
             }
             Some("--prepare-sd") => {
                 let directory = args.next().map(PathBuf::from).ok_or_else(|| {

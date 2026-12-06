@@ -1,6 +1,7 @@
 use crate::{
     audio::Playback,
     protocol::{Packet, Parser},
+    recording::{AudioTap, Recording},
     screen::{Pictures, Screen},
     settings::{self, OptionRow, Selection},
 };
@@ -8,6 +9,7 @@ use serialport::{SerialPort, SerialPortInfo, SerialPortType};
 use std::{
     collections::VecDeque,
     io::{self, ErrorKind},
+    path::PathBuf,
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, Ordering},
@@ -53,6 +55,8 @@ pub enum Command {
     StopScreen,
     Settings(Option<Selection>),
     Input(u8),
+    Pulse(u8),
+    MenuSnapshot,
     Disconnect,
 }
 
@@ -60,6 +64,7 @@ pub struct Connection {
     pub commands: Sender<Command>,
     pub update: Shared,
     pub sound: Arc<AtomicBool>,
+    pub recording_audio: Arc<AudioTap>,
 }
 
 pub fn ports() -> serialport::Result<Vec<SerialPortInfo>> {
@@ -91,10 +96,12 @@ impl Connection {
         let shared = update.clone();
         let sound = Arc::new(AtomicBool::new(false));
         let playback_enabled = sound.clone();
+        let recording_audio = Arc::new(AudioTap::default());
+        let tap = recording_audio.clone();
         thread::Builder::new()
             .name("studio-uart".into())
             .spawn(move || {
-                let result = run(&path, &requests, &shared, &playback_enabled);
+                let result = run(&path, &requests, &shared, &playback_enabled, &tap);
                 status(
                     &shared,
                     match result {
@@ -107,6 +114,14 @@ impl Connection {
             commands,
             update,
             sound,
+            recording_audio,
+        })
+    }
+
+    pub fn record(&self, path: PathBuf) -> io::Result<Recording> {
+        let update = self.update.clone();
+        Recording::start(path, self.recording_audio.clone(), move || {
+            update.lock().ok()?.pictures.clone()
         })
     }
 }
@@ -149,6 +164,7 @@ fn controls(
             Ok(Command::StopScreen) => return Ok(Signal::Stop),
             Ok(Command::Disconnect) => return Ok(Signal::Disconnect),
             Ok(Command::Input(key)) if ready => port.write_all(&[key])?,
+            Ok(Command::Pulse(key)) if ready => pulse(port, key)?,
             Ok(_) => {}
             Err(TryRecvError::Empty) => return Ok(Signal::Continue),
             Err(TryRecvError::Disconnected) => return Ok(Signal::Disconnect),
@@ -168,6 +184,7 @@ fn run(
     requests: &Receiver<Command>,
     shared: &Shared,
     sound: &AtomicBool,
+    recording_audio: &AudioTap,
 ) -> io::Result<()> {
     let mut port = serialport::new(path, NORMAL)
         .timeout(Duration::from_millis(35))
@@ -181,7 +198,14 @@ fn run(
     loop {
         match requests.try_recv() {
             Ok(Command::Screen(slow)) => {
-                let signal = session(port.as_mut(), requests, shared, slow, sound)?;
+                let signal = session(
+                    port.as_mut(),
+                    requests,
+                    shared,
+                    slow,
+                    sound,
+                    recording_audio,
+                )?;
                 if signal == Signal::Disconnect {
                     return Ok(());
                 }
@@ -204,6 +228,20 @@ fn run(
                 lease = Instant::now();
             }
             Ok(Command::Input(key)) => port.write_all(&[key])?,
+            Ok(Command::Pulse(key)) => pulse(port.as_mut(), key)?,
+            Ok(Command::MenuSnapshot) => {
+                match menu_snapshot(port.as_mut()) {
+                    Ok(pictures) => {
+                        if let Ok(mut update) = shared.lock() {
+                            update.pictures = Some(Arc::new(pictures));
+                            update.revision += 1;
+                        }
+                    }
+                    Err(error) => log(shared, error.to_string().as_bytes()),
+                }
+                parser = Parser::default();
+                lease = Instant::now();
+            }
             Ok(Command::StopScreen) | Err(TryRecvError::Empty) => {}
             Ok(Command::Disconnect) | Err(TryRecvError::Disconnected) => {
                 port.write_all(b"0")?;
@@ -238,13 +276,14 @@ fn session(
     shared: &Shared,
     slow: bool,
     sound: &AtomicBool,
+    recording_audio: &AudioTap,
 ) -> io::Result<Signal> {
     for mode in [false, true].into_iter().filter(|mode| !slow || *mode) {
         if let Ok(mut update) = shared.lock() {
             update.pictures = None;
         }
         status(shared, Status::Starting(mode));
-        let result = stream(port, requests, shared, mode, sound);
+        let result = stream(port, requests, shared, mode, sound, recording_audio);
         status(shared, Status::Stopping);
         let interrupted = matches!(result, Ok(Signal::Stop | Signal::Disconnect));
         // A failed rate switch can leave the host and firmware at different speeds.
@@ -283,6 +322,7 @@ fn stream(
     shared: &Shared,
     slow: bool,
     sound: &AtomicBool,
+    recording_audio: &AudioTap,
 ) -> io::Result<Signal> {
     let mut buffer = [0; 16_384];
     let mut parser = Parser::default();
@@ -348,7 +388,11 @@ fn stream(
                 }
                 log(shared, bytes);
             }
-            Packet::Data(b'A', data) if sound_enabled && !data.is_empty() => {
+            Packet::Data(b'A', data) if !data.is_empty() => {
+                recording_audio.push(data);
+                if !sound_enabled {
+                    return;
+                }
                 if playback.is_none() && !audio_failed {
                     match Playback::open() {
                         Ok(player) => playback = Some(player),
@@ -408,4 +452,53 @@ fn stream(
             }
         }
     }
+}
+
+fn pulse(port: &mut dyn SerialPort, key: u8) -> io::Result<()> {
+    port.write_all(&[key])?;
+    thread::sleep(Duration::from_millis(80));
+    port.write_all(&[key.to_ascii_lowercase()])
+}
+
+fn menu_snapshot(port: &mut dyn SerialPort) -> io::Result<Pictures> {
+    use crate::settings::Lines;
+    let mut lines = Lines::default();
+    let wait = Duration::from_secs(3);
+    pulse(port, b'S')?;
+    lines.next(port, wait, |line| line == "LCD-BEGIN")?;
+    let lcd = read_cells(port, &mut lines, "LCD-END", 16, 12)?;
+    lines.next(port, wait, |line| line == "OSD-BEGIN")?;
+    let osd = read_cells(port, &mut lines, "OSD-END", 42, 24)?;
+    let mut screen = Screen::default();
+    screen.accept(Packet::Data(b'O', &osd));
+    screen.accept(Packet::Data(b'L', &lcd));
+    screen.accept(Packet::Data(b'F', &[0, 0]));
+    screen
+        .pictures()
+        .ok_or_else(|| io::Error::other("No menu image"))
+}
+
+fn read_cells(
+    port: &mut dyn SerialPort,
+    lines: &mut crate::settings::Lines,
+    end: &str,
+    columns: usize,
+    rows: usize,
+) -> io::Result<Vec<u8>> {
+    let mut cells = vec![1];
+    let row_size = columns * 4;
+    lines.next(port, Duration::from_secs(3), |line| {
+        if line.len() == row_size && line.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+            for at in (0..row_size).step_by(4) {
+                if let Ok(value) = u16::from_str_radix(&line[at..at + 4], 16) {
+                    cells.extend_from_slice(&value.to_le_bytes());
+                }
+            }
+        }
+        line == end
+    })?;
+    if cells.len() != 1 + columns * rows * 2 {
+        return Err(io::Error::other("Incomplete menu image received"));
+    }
+    Ok(cells)
 }

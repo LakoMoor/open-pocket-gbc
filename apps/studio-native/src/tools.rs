@@ -30,6 +30,7 @@ impl Profile {
 
 pub enum Job {
     BuildFirmware,
+    BuildSimulator,
     BuildBitstream(Profile),
     LoadSram(PathBuf),
     WriteFlash(Target, PathBuf),
@@ -43,7 +44,10 @@ pub fn checkout(path: &Path) -> bool {
         .all(|file| path.join(file).is_file())
 }
 
-fn config_file() -> Option<PathBuf> {
+pub fn data_dir() -> Option<PathBuf> {
+    if let Some(directory) = env::var_os("OPGBC_STUDIO_DATA") {
+        return Some(PathBuf::from(directory));
+    }
     let home = env::home_dir()?;
     let directory = if cfg!(target_os = "macos") {
         home.join("Library/Application Support/Open Pocket Studio")
@@ -54,7 +58,11 @@ fn config_file() -> Option<PathBuf> {
             .map_or_else(|| home.join(".config"), PathBuf::from)
             .join("open-pocket-studio")
     };
-    Some(directory.join("checkout.txt"))
+    Some(directory)
+}
+
+fn config_file() -> Option<PathBuf> {
+    data_dir().map(|directory| directory.join("checkout.txt"))
 }
 
 pub fn find_checkout() -> Option<PathBuf> {
@@ -157,6 +165,7 @@ impl Job {
     pub fn run(&self, root: Option<&Path>, mut log: impl FnMut(&str)) -> io::Result<()> {
         let mut command = match self {
             Self::BuildFirmware => build(root, "fw/build.sh")?,
+            Self::BuildSimulator => build(root, "sim/tang/build.sh")?,
             Self::BuildBitstream(profile) => {
                 let mut command = build(root, "build.sh")?;
                 let output = Path::new(profile.bitstream())
@@ -264,4 +273,49 @@ pub fn run_command(mut command: Command, log: &mut impl FnMut(&str)) -> io::Resu
     } else {
         Err(io::Error::other(format!("Command exited with {status}")))
     }
+}
+
+pub fn source_files(root: &Path) -> io::Result<Vec<(PathBuf, String)>> {
+    let firmware = root.join("fw");
+    let mut files = Vec::new();
+    for dir in ["src", "home"] {
+        for entry in fs::read_dir(firmware.join(dir))? {
+            let entry = entry?;
+            let path = entry.path();
+            let extension = path.extension().and_then(|ext| ext.to_str());
+            if entry.file_type()?.is_file()
+                && matches!(
+                    extension,
+                    Some("c" | "h" | "S" | "asm" | "py" | "ld" | "sh" | "inc")
+                )
+            {
+                files.push((
+                    path,
+                    format!("{dir}/{}", entry.file_name().to_string_lossy()),
+                ));
+            }
+        }
+    }
+    files.sort_by(|first, second| first.1.cmp(&second.1));
+    Ok(files)
+}
+
+pub fn open_source(file: &Path) -> io::Result<()> {
+    let mut command = if let Some(editor) = env::var_os("VISUAL").or_else(|| env::var_os("EDITOR"))
+    {
+        Command::new(editor)
+    } else if cfg!(target_os = "macos") {
+        let mut command = Command::new("/usr/bin/open");
+        command.arg("-t");
+        command
+    } else if cfg!(target_os = "windows") {
+        Command::new("notepad.exe")
+    } else {
+        Command::new("xdg-open")
+    };
+    let mut child = command.arg(file).spawn()?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
 }
