@@ -25,11 +25,15 @@ if [ "${SAVESTATES:-0}" = 1 ]; then
     bash tools/gen_vhdl.sh --savestates "$OUT"
     state_args=(-DSAVESTATES "$OUT/gb_savestates.v")
 fi
+movie_args=()
+if [ "${INPUT_MOVIES:-0}" = 1 ]; then
+    movie_args=(-DINPUT_MOVIES)
+fi
 $VERILATOR --cc --exe --timing -O3 --x-assign fast --x-initial fast \
     -Wno-fatal -Wno-lint -Wno-style -Wno-MULTIDRIVEN -Wno-UNOPTFLAT -Wno-TIMESCALEMOD -Wno-INITIALDLY \
     +1364-2005ext+v --top-module sim_top -Irtl/gb -Irtl/sys -Irtl/gb_port \
     -Mdir "$OUT" -o tang_sim \
-    sim/tang/sim_prims.v sim/tang/sdram_model.v sim/tang/hdmi_audio_stub.sv rtl/gen/GBse.v rtl/gen/gbc_snd.v "${state_args[@]}" $SRCS sim/tang/sim_top.sv sim/tang/main.cpp \
+    sim/tang/sim_prims.v sim/tang/sdram_model.v sim/tang/hdmi_audio_stub.sv rtl/gen/GBse.v rtl/gen/gbc_snd.v "${state_args[@]}" "${movie_args[@]}" $SRCS sim/tang/sim_top.sv sim/tang/main.cpp \
     -CFLAGS "-O2 -std=c++17" ${LDFLAGS:+-LDFLAGS "$LDFLAGS"} 2>&1 | grep -E "%Error|error:" | head -30 || true
 $MAKE -j"$JOBS" -C "$OUT" -f Vsim_top.mk > "$OUT/make.log" 2>&1 || { grep -E "error" "$OUT/make.log" | head -20; exit 1; }
 ls -la "$OUT"/tang_sim*
