@@ -28,7 +28,7 @@ function fixture(rejectFast = false) {
 const greeting = Buffer.from('#SCR 1985294\r\n');
 const frame = Buffer.from([0, 70, 2, 0, 1, 0]);
 
-test('the macOS default requests Q and allows a full initial frame at 115200 baud', async () => {
+test('the compatibility mode requests Q and allows a full initial frame at 115200 baud', async () => {
   const f = fixture();
   f.link.start(true);
   assert.deepEqual(f.writes, ['Q']);
@@ -37,7 +37,7 @@ test('the macOS default requests Q and allows a full initial frame at 115200 bau
   assert.equal(f.link.phase, 'waiting-frame');
   f.link.feed(frame);
   f.link.frame();
-  assert.deepEqual(f.states.at(-1), { phase: 'live', slow: true });
+  assert.deepEqual(f.states.at(-1), { phase: 'live', slow: true, baud: 115200 });
   assert.deepEqual(f.baud, []);
   await f.link.stop();
 });
@@ -49,12 +49,14 @@ test('Studio handles a split greeting and keeps a paused live picture connected'
   f.link.feed(greeting.subarray(0, -1));
   assert.deepEqual(f.baud, []);
   f.link.feed(greeting.subarray(-1));
+  assert.deepEqual(f.baud, []);
   await flush();
   assert.deepEqual(f.baud, [2000000]);
   assert.equal(f.writes.at(-1), '.');
   assert.equal(f.link.ready, false);
   f.link.feed(frame);
   f.link.frame();
+  assert.deepEqual(f.states.at(-1), { phase: 'live', slow: false, baud: 2000000 });
   f.advance(10000); // menus can stay paused indefinitely without new frames
   assert.equal(f.link.ready, true);
   assert.equal(f.writes.at(-1), '.');
@@ -75,7 +77,7 @@ test('a rejected fast baud falls back to Q and consumes binary data after the sl
   f.link.feed(Buffer.concat([Buffer.from('#SCR 115200\r\n'), frame]));
   assert.deepEqual(f.packets, [frame]);
   f.link.frame();
-  assert.deepEqual(f.states.at(-1), { phase: 'live', slow: true });
+  assert.deepEqual(f.states.at(-1), { phase: 'live', slow: true, baud: 115200 });
   await f.link.stop();
 });
 

@@ -476,7 +476,7 @@ ipcMain.handle('install', (_, items, slowJtag) => { install(items, slowJtag); re
 ipcMain.handle('screen', async (_, on, fast) => {
   if (!on) { await screenLink?.stop(); return true; }
   if (busy || updRx || cfgActive || !(await connect()) || busy || cfgActive) return false;
-  screenLink.start(process.platform === 'darwin' && fast !== true);
+  screenLink.start(process.platform === 'darwin' && fast === false);
   return true;
 });
 ipcMain.handle('install-build', (_, which, slowJtag) => {

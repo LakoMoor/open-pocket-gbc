@@ -35,7 +35,7 @@ Studio (Remote → live picture) and the Android app (Remote → live) show the 
 3. The app reopens the port at 2 Mbaud and sends `.`. The firmware stays quiet until a byte arrives at the new rate: data sent while the BL616 still runs at 115200 can hang the bridge until the cable is replugged. Button characters keep working at that rate.
 4. The app sends `.` every half second. After 2 s without a byte, or after `v` (checked between rows), the firmware goes back to 115200. Stop the stream before closing the port.
 
-On macOS, Open Pocket Studio starts video at 115200 baud. Enable **High-speed video and audio** before starting the stream if the USB bridge supports 2 Mbaud. Studio retries a failed fast stream at 115200, where it carries video without audio. **Record** becomes available after the first frame renders.
+On macOS, Open Pocket Studio starts video at 2 Mbaud by default. Studio displays the negotiated baud rate and received frame rate. Disable **High-speed video and audio** to start at 115200 baud on bridges that require it. Studio also retries a failed fast stream at 115200, which carries video without audio. **Record** becomes available after the first frame renders.
 
 **Packets:** `0x00`, type, u16 length (little endian), payload. Log text still arrives between packets.
 

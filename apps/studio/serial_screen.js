@@ -2,6 +2,7 @@
 // stream never produces a frame, stop keepalives so its watchdog can reset it.
 const DEFAULT_BAUD = 115200;
 const FIRMWARE_TIMEOUT = 2200;
+const SWITCH_DELAY = 90; // Firmware waits 40 ms after transmitting its greeting.
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 class ScreenSession {
@@ -83,10 +84,19 @@ class ScreenSession {
     this.phase = 'switching';
     // The bridge uses standard host baud values. The firmware's divider is
     // close to 2 Mbaud and reports the exact FPGA rate in its greeting.
-    void this.setBaud(Math.round(advertised / 50000) * 50000).then(() => {
-      if (this.phase === 'switching') this.awaitFrame();
-    }, () => { if (this.phase === 'switching') void this.fallback(); });
+    void this.switchSpeed(Math.round(advertised / 50000) * 50000);
     return text;
+  }
+
+  async switchSpeed(baud) {
+    await this.sleep(SWITCH_DELAY);
+    if (this.phase !== 'switching' || !this.port.isOpen) return;
+    try {
+      await this.setBaud(baud);
+      if (this.phase === 'switching') this.awaitFrame();
+    } catch {
+      if (this.phase === 'switching') void this.fallback();
+    }
   }
 
   awaitFrame() {
@@ -101,7 +111,7 @@ class ScreenSession {
     if (this.phase !== 'waiting-frame' && this.phase !== 'live') return;
     if (this.phase !== 'live') {
       this.phase = 'live';
-      this.status('live', { slow: this.slow });
+      this.status('live', { slow: this.slow, baud: this.baud });
     }
   }
 

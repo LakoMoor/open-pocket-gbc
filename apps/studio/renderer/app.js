@@ -209,9 +209,9 @@ function liveAudio(p) {
 function liveCells(p, dst) { for (let i = 0; i < dst.length && 2 + i * 2 < p.length; i++) dst[i] = p[1 + i * 2] | p[2 + i * 2] << 8; }
 S.on('scr', list => {
   for (const [t, p] of list) {
-    if (t === 80) { live.gbc = p[0]; live.raw = p[1]; for (let i = 0; i < 4; i++) live.dmg[i] = p[2 + i * 3] << 16 | p[3 + i * 3] << 8 | p[4 + i * 3]; }
-    else if (t === 79) { live.osdFlags = p[0]; liveCells(p, live.osd); }
-    else if (t === 76) liveCells(p, live.lcd);
+    if (t === 80) { live.gbc = p[0]; live.raw = p[1]; for (let i = 0; i < 4; i++) live.dmg[i] = p[2 + i * 3] << 16 | p[3 + i * 3] << 8 | p[4 + i * 3]; live.dirty = true; }
+    else if (t === 79) { live.osdFlags = p[0]; liveCells(p, live.osd); live.dirty = true; }
+    else if (t === 76) { liveCells(p, live.lcd); live.dirty = true; }
     else if (t === 65) liveAudio(p);
     else if (t === 71) {
       const y = p[0], b = y * 160; let k = 1, x = 0;
@@ -221,12 +221,12 @@ S.on('scr', list => {
         else { const v = p[k] | p[k + 1] << 8; k += 2; for (let n = 0; n < c - 126 && x < 160; n++) live.fb[b + x++] = v; }
       }
     } else if (t === 70) {
+      live.dirty = true;
       live.frames++;
       const now = performance.now();
       if (now - live.t > 1000) { live.fps = live.frames * 1000 / (now - live.t); live.frames = 0; live.t = now; }
     }
   }
-  live.dirty = true;
 });
 function liveDrawCells(img, w, h, cells, cols, rows, ox, oy, sc) {
   const d = img.data;
@@ -274,14 +274,16 @@ function liveRender() {
   if (live.ready) {
     $('#liveshot').disabled = $('#liverec').disabled = false;
     const fps = live.fps ? ` · ${live.fps.toFixed(0)} fps` : '';
-    $('#livefps').textContent = `live${fps}${live.slow ? ' · 115200 baud' : ''}`;
+    const speed = live.baud >= 1e6 ? `${live.baud / 1e6} Mbaud` : `${live.baud} baud`;
+    $('#livefps').textContent = `live${fps} · ${speed}`;
   }
 }
 requestAnimationFrame(liveRender);
-function liveStatus({ phase, slow, message }) {
+function liveStatus({ phase, slow, baud, message }) {
   const active = phase === 'waiting' || phase === 'live';
   live.ready = phase === 'live';
   live.slow = !!slow;
+  live.baud = baud;
   $('#auto').checked = active;
   $('#fast-uart').disabled = active;
   $('#liveshot').hidden = $('#liverec').hidden = !active;
@@ -338,7 +340,7 @@ $('#liverec').onclick = () => {
     const mimeType = ['video/webm;codecs=vp8', 'video/webm;codecs=vp9', 'video/webm']
       .find(type => MediaRecorder.isTypeSupported(type));
     if (!mimeType) throw new Error('WebM recording is unavailable on this system.');
-    stream = $('#osd').captureStream(30);
+    stream = $('#osd').captureStream(60);
     const recorder = new MediaRecorder(stream, { mimeType, videoBitsPerSecond: 4e6 });
     const chunks = [];
     let failed = false;
